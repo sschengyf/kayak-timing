@@ -1,0 +1,13 @@
+# Only package files, tsconfig.json and src/ go into the image; data and secrets never do.
+**/node_modules
+/data
+/agent-context
+/config.toml
+/.env
+/.env.*
+**/*.test.ts
+/test
+/docs
+/.git
+/.vscode
+**/.DS_Store

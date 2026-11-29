@@ -1,0 +1,19 @@
+# One instance serves one person. For another person, copy the service with its
+# own name, hostname, config and data folder.
+# Stage 2 mounts config.toml and reads .env; stage 5b adds the kayak-net network,
+# the 127.0.0.1-only port and the healthcheck (see PLAN.md).
+services:
+  kayak:
+    build: .
+    image: kayak
+    hostname: kayak
+    restart: unless-stopped
+    volumes:
+      - ./data:/app/data
+    # Longer than the app's own shutdown wait (10 s for a refresh in progress).
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
