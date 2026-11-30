@@ -48,9 +48,9 @@
 | id                    | 名称                | 纬度    | 经度    |
 | --------------------- | ------------------- | ------- | ------- |
 | `devonport-navy-base` | Devonport Navy Base | -36.830 | 174.790 |
-| `greenhithe-wharf`    | Greenhithe Wharf    | -36.783 | 174.672 |
+| `greenhithe-wharf`    | Greenhithe Wharf    | -36.769 | 174.662 |
 | `browns-bay`          | Browns Bay          | -36.716 | 174.750 |
-| `hahei-beach`         | Hahei Beach         | -36.957 | 175.800 |
+| `hahei-beach`         | Hahei Beach         | -36.837 | 175.807 |
 
 四个地点都不写时区，按坐标自动得到（`Pacific/Auckland`，见第 2 节天气数据源）。Hahei Beach 在科罗曼德半岛东岸，是用户特意加的**测试地点**：离奥克兰远、面向外海，潮时和天气都和奥克兰的三个地点明显不同，用来验证每个地点各自取数、各自判断是否正确。它更受涌浪影响，第一批不判断浪高（见第 8 节）；也不为它单独设提醒提前量（2026-11-29 用户决定）。Greenhithe 在上游港湾里，阶段 3 要比较 NIWA 在这个坐标给出的潮时和官方潮汐表（LINZ）差多少；差得多时考虑给地点加一个潮时修正（分钟）。修正只影响窗口和显示的时间，**时段 id 仍按修正前的 NIWA 时间生成**，改修正值时不会把所有时段当成新的再提醒一遍。
 
@@ -307,7 +307,20 @@ KAYAK_API_TOKEN=...     # 自己生成：openssl rand -hex 32；早报的 .env �
 - `start()` 从这里开始是 async：入口用 `start().catch(...)` 记日志并退出（不能只设 `exitCode`，否则已经建立的定时器会让进程挂着不退出）。`compose.yaml` 加上只读挂载 `config.toml` 和 `env_file: .env`。
 - 预设地点和 `locations.json` 合并；id 重复时启动报错；阈值按“地点 > defaults”合并；暂停状态和到期日（按地点时区，到期日当天结束后停用）的判断是纯函数，传入 `now`。
 - 设置按“`settings.json` > 配置”合并；判断某天是不是休息日是纯函数 `dayType(date, holidays, extraRestDays)`。
-- 验收：校验、合并、id 冲突、原子写入、`extra_rest_days` 日期格式校验、`min_tide_m` 写在 `[defaults]` 时报错、设置合并、暂停、到期日（到期当天仍然有效、第二天停用；时区未知时按 `home_timezone`）都有单元测试。
+- 实现细节（阶段 2 开始时定下）：
+  - 配置文件和数据目录的位置来自环境变量 `KAYAK_CONFIG`（默认 `config.toml`）和 `KAYAK_DATA_DIR`（默认 `data`），都相对工作目录；Docker 里工作目录是 `/app`，用默认值即可。
+  - 每个模块定义自己那几节配置的 schema（`infra`：`[user]`、`[service]`；`settings`：`[rest_days]`、`[availability]`；`locations`：`[defaults]`、`[[locations]]`），`app` 把它们组合成整个文件的 schema，一次报告所有错误。
+  - 代码和 JSON（`data/` 里的文件、接口）一律用 camelCase；TOML 用 snake_case。读 TOML 后把键名转成 camelCase 再用**同一个** schema 校验，报错时再把路径转回 snake_case（如 `locations[1].max_wind_kmh`）。这样地点的 schema 只有一份，配置文件、`locations.json` 和阶段 5b 的 `PUT` 接口共用。
+  - 未知的键一律报错（防拼写错误）。`[service]`、`[defaults]` 的各项有默认值；`[user] home_timezone` 必须写（不猜用户的时区）。TOML 里的键必须是 snake_case：写成 camelCase 的键直接报错，否则它会被当成同名的 snake_case 键，两种都写时后写的悄悄覆盖前一个。不带引号的 TOML 日期（`extra_rest_days = [2026-12-24]`）和带引号的一样接受。
+  - 取值范围：`port` 1–65535；`refresh_minutes` 5–1440；`forecast_days` 1–7（潮汐缓存 7 天）；`max_stale_hours` 1–48，且必须长于 `refresh_minutes`（否则每两次刷新之间都会变成过时）；`before_minutes` / `after_minutes` 0–360；`max_precip_pct` 0–100；`holiday_region` 默认 `NZ-AUK`（第 1 节）。
+  - 时区必须是 IANA 数据库里的原样写法或 `UTC`：`pacific/auckland`、`+13:00`、`EST` 这类 Intl 也认的写法一律拒绝，前者以后会和 Open-Meteo 返回的名字对不上，后两者不管夏令时。
+  - 地点名称（会出现在聊天消息里）不能为空白，不能含控制字符和不可见的格式字符（换行、行/段分隔符、双向文字覆盖、零宽字符）。
+  - `KAYAK_API_TOKEN` 至少 32 个字符。启动时配置和密钥的问题一起报告，改一轮就够。
+  - “时区未知时按 `home_timezone`”放在 `locations` 的 `locationState` 里，调用方只传 `home_timezone`，不各自写一遍。
+  - 预期内的失败用 `{ ok: true, data } | { ok: false, reason }` 表示（和数据源同一个形状）；启动时遇到失败，`app` 记一条英文日志并退出。
+  - `data/` 里的 JSON 文件带 `version` 字段，以后改格式时可以迁移。
+  - `pnpm start` 启动后记一行每个地点的摘要（id、坐标、状态、生效的阈值来源），然后像阶段 1 一样待命：用户可以用它检查自己的 `config.toml`。
+- 验收：校验、合并、id 冲突、原子写入、`extra_rest_days` 日期格式校验、`min_tide_m` 写在 `[defaults]` 时报错、设置合并、暂停、到期日（到期当天仍然有效、第二天停用；时区未知时按 `home_timezone`）都有单元测试。用户复制 `config.example.toml` 为 `config.toml`、核对四个地点的坐标和可用时间段后，`pnpm start` 和 `docker compose up` 都能打印出正确的地点摘要；故意写错一项能看到指明位置的报错。
 
 **阶段 3：数据源**（`sources/`）
 
