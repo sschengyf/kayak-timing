@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { makeTempDir } from '../../test/helpers.js';
-import { isNotFound, writeFileAtomic } from './fs.js';
+import { ensureDataDir, isNotFound, readJsonFile, writeFileAtomic } from './fs.js';
 
 describe('writeFileAtomic', () => {
   it('creates and replaces files', async () => {
@@ -33,6 +33,32 @@ describe('writeFileAtomic', () => {
 
     await expect(writeFileAtomic(target, 'data')).rejects.toThrow();
     expect(await readdir(dir)).toEqual(['occupied']);
+  });
+});
+
+describe('readJsonFile', () => {
+  it('tells missing, valid and corrupt files apart', async () => {
+    const dir = await makeTempDir();
+    expect(await readJsonFile(join(dir, 'missing.json'))).toEqual({ kind: 'missing' });
+    await writeFile(join(dir, 'ok.json'), '{"a":1}');
+    expect(await readJsonFile(join(dir, 'ok.json'))).toEqual({ kind: 'ok', data: { a: 1 } });
+    await writeFile(join(dir, 'bad.json'), '{');
+    expect((await readJsonFile(join(dir, 'bad.json'))).kind).toBe('corrupt');
+  });
+});
+
+describe('ensureDataDir', () => {
+  it('creates nested directories', async () => {
+    const dir = join(await makeTempDir(), 'a', 'b');
+    expect(await ensureDataDir(dir)).toEqual({ ok: true, data: undefined });
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('explains when the path cannot be a directory', async () => {
+    const file = join(await makeTempDir(), 'file');
+    await writeFile(file, '');
+    const result = await ensureDataDir(join(file, 'data'));
+    expect(!result.ok && result.reason).toContain('check KAYAK_DATA_DIR');
   });
 });
 

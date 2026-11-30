@@ -22,10 +22,14 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "tsx": "4.23.15"
+    "luxon": "3.7.2",
+    "smol-toml": "1.9.1",
+    "tsx": "4.23.15",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@types/luxon": "3.7.6",
     "@types/node": "24.19.4",
     "eslint": "10.16.0",
     "eslint-config-prettier": "10.1.9",

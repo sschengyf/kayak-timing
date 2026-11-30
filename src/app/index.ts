@@ -1,2 +1,2 @@
 // Public API of app/.
-export { start } from './start.js';
+export { start, StartupError } from './start.js';

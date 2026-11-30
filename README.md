@@ -2,7 +2,30 @@
 
 盯着预设的几个地点，按潮汐和天气算出接下来几天适合划皮划艇的时段，通过 HTTP 接口提供给早报助手（`my-morning-brief`）等调用方。设计和进度见 [PLAN.md](PLAN.md)。
 
-> 现在是阶段 1：只有项目骨架，服务能启动和正常退出，还没有数据和接口。
+> 现在是阶段 2：能读配置、合并地点、打印摘要，还没有数据和接口。
+
+## 第一次运行前
+
+1. **配置文件**：复制示例，再按自己的情况改。
+
+   ```sh
+   cp config.example.toml config.toml
+   ```
+
+   - 四个地点的坐标是大致位置，在地图上核对后改准。
+   - `[availability]` 改成你自己有空的时间段。
+   - 每一项的含义见 PLAN.md 第 5 节。写错的键名、格式不对的值，启动时都会报出具体位置。
+
+2. **密钥**：复制示例，自己填值。不要把密钥发到聊天里。
+
+   ```sh
+   cp .env.example .env
+   openssl rand -hex 32    # 生成 KAYAK_API_TOKEN 的值
+   ```
+
+   `NIWA_API_KEY` 要去 NIWA 开发者门户复制。
+
+`config.toml` 和 `.env` 都不提交 git。
 
 ## 本机开发
 
@@ -12,14 +35,17 @@
 corepack enable
 pnpm install --frozen-lockfile
 pnpm test && pnpm lint && pnpm typecheck
-pnpm start          # Ctrl-C 退出
+pnpm start          # 打印设置和每个地点的摘要；Ctrl-C 退出
 ```
+
+配置文件和数据目录默认是当前目录下的 `config.toml` 和 `data/`，可以用环境变量 `KAYAK_CONFIG`、`KAYAK_DATA_DIR` 换位置。
 
 ## Docker
 
+先完成上面“第一次运行前”的两步：`config.toml` 不存在时，Docker 会建一个同名的空目录。
+
 ```sh
-docker compose build
-docker compose up -d
+docker compose up -d --build
 docker compose logs -f kayak    # Ctrl-C 只退出查看，服务继续运行
 docker compose stop
 ```

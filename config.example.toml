@@ -1,0 +1,65 @@
+# Copy to config.toml (not committed) and edit. Every key is described in PLAN.md section 5.
+# Unknown keys are reported as errors, so typos do not go unnoticed.
+
+[user]
+home_timezone = "Pacific/Auckland" # your own timezone; required
+
+[service]
+port = 8787
+refresh_minutes = 60
+forecast_days = 3   # 1-7
+max_stale_hours = 6 # after this long without a successful refresh, a location shows no windows
+
+[defaults] # every location may override any of these
+before_minutes = 60 # window starts this long before high tide
+after_minutes = 60  # and ends this long after it
+max_wind_kmh = 15
+max_gust_kmh = 25
+max_precip_pct = 30
+min_visibility_m = 2000
+# min_air_temp_c = 12   # optional, no limit by default
+# min_tide_m cannot go here, only on a single location
+
+[rest_days]
+rest_days_only = true     # only look at rest days; switch at runtime with /kayak workdays on|off
+holiday_region = "NZ-AUK" # regional holidays (e.g. Auckland Anniversary Day) for this region
+extra_rest_days = []      # your own days off, e.g. ["2026-12-24", "2026-12-29"]
+
+# When you are free, in each location's timezone. Holidays and extra_rest_days use rest_day.
+# Leave the whole section out to be free all day; a day type left out is free all day.
+# While rest_days_only is on, workday has no effect.
+[availability]
+workday = ["06:00-08:30", "17:00-21:00"]
+rest_day = ["00:00-24:00"]
+
+# Coordinates are approximate; check them on a map.
+[[locations]]
+id = "devonport-navy-base" # lowercase letters, digits and hyphens
+name = "Devonport Navy Base"
+latitude = -36.830
+longitude = 174.790
+# timezone = "Pacific/Auckland" # optional; found from the coordinates when left out
+# tide_source = "niwa"          # optional; chosen from the coordinates when left out
+# min_tide_m = 2.5              # optional; relative to the tide datum (see PLAN.md section 2)
+# Wind from these sectors (degrees it blows from, clockwise, may wrap past 0) gets a lower limit:
+# avoid_wind_from = [{ from = 45, to = 135, max_kmh = 8 }]
+# Any [defaults] key can be overridden here, e.g. max_wind_kmh = 12
+
+[[locations]]
+id = "greenhithe-wharf"
+name = "Greenhithe Wharf"
+latitude = -36.769
+longitude = 174.662
+
+[[locations]]
+id = "browns-bay"
+name = "Browns Bay"
+latitude = -36.716
+longitude = 174.750
+
+# Test location far from Auckland, facing the open sea.
+[[locations]]
+id = "hahei-beach"
+name = "Hahei Beach"
+latitude = -36.837
+longitude = 175.807
