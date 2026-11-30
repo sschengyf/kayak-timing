@@ -70,17 +70,23 @@
 
 数据源：
 
-- **潮汐数据源可替换**：`sources/tides` 对外只有一个接口 `TideSource`（`fetchTides(location, range)`，和其他数据源一样返回 `{ ok: true, data } | { ok: false, reason }`，`data` 里是高低潮列表 `extremes`），每个地点按坐标自动选用：落在 NIWA 覆盖范围（新西兰及周边海域的经纬度范围，阶段 3 确认）里的用 NIWA，其他地方第一批返回 `{ ok: false, reason: "tides not supported at this location yet" }`，这个地点标 `error`，其他地点照常。地点也可以写 `tide_source = "niwa"` 手动指定，覆盖自动选择。第三批加全球数据源时只加一个实现。
-- **潮汐：NIWA Tides API**（`https://api.niwa.co.nz/tides/data`，需要 `NIWA_API_KEY`），只覆盖新西兰。潮汐是天文计算，结果不会变，所以**每个地点每天只取一次**，一次取 7 天，缓存在 `data/` 里，用量很小。免费额度和响应格式（只返回高低潮点还是等间隔数据）在阶段 3 开头用真实请求确认，结论写回本文。请求参数固定：
-  - **起点固定为地点时区的当天 0 点**，采样间隔固定且能整除 1440 分钟（如果是等间隔数据），这样不同日子的请求采样点对齐，同一次高潮每次算出的时间一样（时段 id 靠它，见第 3 节）；
-  - **明确指定 `datum`**，用和 LINZ 官方潮汐表一致的基准面（预计是 `LAT`，阶段 3 确认），潮高才能和潮汐表对照、`min_tide_m` 才有意义。
+- **潮汐数据源可替换**：`sources/tides` 对外只有一个接口 `TideSource`（`fetchTides(location, range)`，和其他数据源一样返回 `{ ok: true, data } | { ok: false, reason }`，`data` 里是高低潮列表 `extremes`），每个地点按坐标自动选用：落在 NIWA 覆盖范围（纬度 -53 到 -29，经度 160 到 180 或 -180 到 -175；阶段 3 用真实请求确认，范围外 NIWA 返回 422）里的用 NIWA，其他地方第一批返回 `{ ok: false, reason: "tides not supported at this location yet" }`，这个地点标 `error`，其他地点照常。地点也可以写 `tide_source = "niwa"` 手动指定，覆盖自动选择。第三批加全球数据源时只加一个实现。
+- **潮汐：NIWA Tides API**（`https://api.niwa.co.nz/tides/data`，需要 `NIWA_API_KEY`），只覆盖新西兰。潮汐是天文计算，结果不会变，所以**每个地点每天只取一次**，一次取 7 天，缓存在 `data/` 里，用量很小。阶段 3 用真实请求确认（2026-11-30）：
+  - **额度**：每 10 分钟 100 次（响应头 `x-niwa-quota-*`），4 个地点每天 4 次，远远够用。
+  - **格式**：不带 `interval`（即 `interval=0`）时只返回高低潮点，时间精确到分钟（UTC，`2026-12-01T00:28:00Z`），潮高单位米；不标高潮还是低潮，按和相邻点比较得出。带 `interval=60` 时是等间隔数据。我们只用高低潮点，不需要自己找局部最大值。
+  - **稳定**：起点相差一天的两次请求，重叠部分的高低潮时间和潮高完全相同，所以时段 id 稳定。
+  - `startDate` 按新西兰日期理解（`2026-12-01` 返回的起点是 `2026-11-30T11:00Z`，即新西兰 12 月 1 日 0 点）；不写 `datum` 时默认就是 `LAT`。
+  - 错误：key 不对是 401，参数越界是 422（带说明，如 `Latitude must be between -53 and -29`）。
+- NIWA 的请求参数固定：
+  - **起点是新西兰时间的当天**（`startDate`，NIWA 按新西兰日期理解），`numberOfDays=7`，不带 `interval`。潮汐的“当天”和缓存的日期因此都按新西兰时间算，不依赖地点的时区。查塔姆群岛比新西兰本岛快 45 分钟，当地 0:00–0:45 的潮会缺，但那是日出前，本来就不算；
+  - **明确指定 `datum`**，用 `LAT`（最低天文潮面，NIWA 的默认值；LINZ 潮汐表用的海图基准面在奥克兰也接近它，用户在阶段 3 对照潮汐表确认），潮高才能和潮汐表对照、`min_tide_m` 才有意义。
 - 潮汐缓存按地点存（`data/tides/<地点 id>.json`），覆盖 7 天：NIWA 暂时取不到时，只要缓存还覆盖预报范围就继续用，不算失败。缓存里同时记下请求时的**坐标、数据源和基准面**，读缓存时任何一项和地点当前的设置不一致（比如用户核对后改了坐标）就当没有缓存、重新获取。
-- **天气：Open-Meteo**（`/v1/forecast`，免费，不需要 key，和早报用的是同一家）。用它替换 AccuWeather（免费版只有 12 小时，key 还放在 http 的 query 里），日出日落也不再需要 `sunrise-sunset-js`。逐小时取 `wind_speed_10m`、`wind_direction_10m`、`wind_gusts_10m`、`precipitation_probability`、`weather_code`、`visibility`、`temperature_2m`，逐日取 `sunrise`、`sunset`。天气**多取 1 天**（`forecast_days + 1`），只在前 `forecast_days` 天里找高潮：最后一天傍晚的窗口末尾可能落到第二天的整点，缺那一小时就会被判成不达标。每个地点最近一次成功取到的原始天气存成 `data/weather/<地点 id>.json`（带取数时间、坐标和时区），供重新计算使用（见第 3 节）。请求固定带 `timezone=auto&timeformat=unixtime`：
+- **天气：Open-Meteo**（`/v1/forecast`，免费，不需要 key，和早报用的是同一家）。用它替换 AccuWeather（免费版只有 12 小时，key 还放在 http 的 query 里），日出日落也不再需要 `sunrise-sunset-js`。逐小时取 `wind_speed_10m`、`wind_direction_10m`、`wind_gusts_10m`、`precipitation_probability`、`weather_code`、`visibility`、`temperature_2m`，逐日取 `sunrise`、`sunset`。阶段 3 确认：四个地点（以及悉尼、檀香山）都返回能见度，逐小时数据从地点时区的当天 0 点开始，没有空值。天气**多取 1 天**（`forecast_days + 1`），只在前 `forecast_days` 天里找高潮：最后一天傍晚的窗口末尾可能落到第二天的整点，缺那一小时就会被判成不达标。每个地点最近一次成功取到的原始天气存成 `data/weather/<地点 id>.json`（带取数时间、坐标和时区），供重新计算使用（见第 3 节）。请求固定带 `timezone=auto&timeformat=unixtime`：
   - `timeformat=unixtime` 让所有时间都是 UTC 时间戳，和时区参数无关（不带它时返回的是不带偏移的本地时间字符串，按运行环境的时区解析就会差 13 小时）；内部一律用 UTC 时间戳，只在输出时转成地点时区。
   - `timezone=auto` 让响应带上**按坐标得到的时区名**（如 `Pacific/Auckland`）。地点没写 `timezone` 时就用它（2026-11-29 用户决定：按坐标查时区是查确定的事实，不是猜）；写了就以写的为准，两者不一致时记一条警告（多半是坐标填错，比如经纬度写反），只在第一次发现或情况变化时记，不每次刷新都记。
   - 按坐标得到的时区存在 `data/timezones.json`（地点 id → 时区和当时的坐标），不放进快照（快照损坏会被丢弃）；坐标变了就重新获取。第一次取天气成功之前这个地点标 `error`，原因 `timezone unknown`；这期间 `expires` 按 `home_timezone` 判断。
-  - 因为潮汐请求的起点要按地点时区算，**每轮刷新先取天气，再取潮汐**。
-- **公假：Nager.Date**（`https://date.nager.at/api/v3/PublicHolidays/<年>/NZ`，免费，不需要 key）。每年取一次，缓存在 `data/`；地区性的假日（如 Auckland Anniversary Day）靠返回里的 `counties` 字段按 `holiday_region` 筛选，阶段 3 确认它确实带这个字段、日期和新西兰政府公布的一致（含 Matariki）。取不到时只按周末和 `extra_rest_days` 判断，接口里注明 `holidays: "unavailable"`，不影响其他判断。
+  - 天气和潮汐互不依赖（潮汐的起点按新西兰时间算，见上），每轮刷新按“天气 → 潮汐”的顺序取即可。按天的日出日落和逐小时数据按**坐标得到的时区**的 0 点对齐；地点写了不同的 `timezone` 时会有偏差，但这种情况本来就会记警告（多半是坐标写错）。
+- **公假：Nager.Date**（`https://date.nager.at/api/v3/PublicHolidays/<年>/NZ`，免费，不需要 key）。每年取一次，缓存在 `data/`；地区性的假日（如 Auckland Anniversary Day）靠返回里的 `counties` 字段按 `holiday_region` 筛选，阶段 3 确认（2026-11-30）：地区性假日 `global: false`，`counties` 里列出适用地区（Auckland Anniversary Day 是 `NZ-AUK`、`NZ-NTL`、`NZ-WKO`、`NZ-GIS`、`NZ-BOP`），全国性假日 `counties: null`；日期是实际放假的那天（周末顺延后的周一，如 2026 年 Anzac Day 是 4 月 27 日），2026 和 2027 年的 Matariki（7 月 10 日、6 月 25 日）和政府公布的一致。国家代码从 `holiday_region` 的前缀得到（`NZ-AUK` → `NZ`）。取不到时只按周末和 `extra_rest_days` 判断，接口里注明 `holidays: "unavailable"`，不影响其他判断。
 
 ## 3. 架构
 
@@ -278,7 +284,7 @@ KAYAK_API_TOKEN=...     # 自己生成：openssl rand -hex 32；早报的 .env �
 - `locations.json`：运行时加的地点（含到期日），以及所有地点的暂停状态；
 - `settings.json`：运行时切换过的设置（只存改过的项，没有就用配置的值）；
 - `timezones.json`：按坐标得到的时区（带当时的坐标）；
-- `holidays/<年>.json`：公假缓存；
+- `holidays/<国家>-<年>.json`：公假缓存（如 `NZ-2026.json`）；
 - `weather/<地点 id>.json`：最近一次成功取到的原始逐小时天气，带取数时间、坐标和时区；
 - `app.lock`：单实例锁；
 - `tides/<地点 id>.json`：潮汐缓存，带取数日期、坐标、数据源和基准面；
@@ -327,11 +333,21 @@ KAYAK_API_TOKEN=...     # 自己生成：openssl rand -hex 32；早报的 .env �
 - 开头先用用户的 NIWA key 发一次真实请求，确认响应格式和额度，录成 fixture，结论写回第 2 节。
 - `tides`：按天缓存，当天已有缓存就不请求；`weather`：逐小时风、阵风、降水概率和逐日日出日落；`holidays`：按年缓存，跨年时预报范围涉及的两个年份都要有（12 月底取下一年）。
 - 都返回 `{ ok: true, data } | { ok: false, reason }`，超时 20 秒，错误信息脱敏。
+- 实现细节（阶段 3 开始时定下）：
+  - `sources/` 对外只有 `index.ts`；里面分 `http.ts`（带超时的 GET，返回 `Result`，`fetch` 由调用方传入，测试用假的）、`tides/`、`weather/`、`holidays/`、`timezones/`。
+  - 内部时间一律是 UTC 毫秒时间戳（`number`），缓存文件里也是；只在输出时用 luxon 转成地点时区。
+  - 高低潮：`{ time, heightM, type: 'high' | 'low' }`。天气按小时一行：`{ time, windKmh, windFromDeg, gustKmh, precipPct, weatherCode, visibilityM, airTempC }`，缺的值是 `null`（阶段 4 视为不达标）；按天一行：`{ date, sunrise, sunset }`，`date` 是按坐标得到的时区里的日期。
+  - 潮汐缓存：`fetchedOn`（数据源所在时区的日期，NIWA 是新西兰）和当天相同、坐标、数据源、基准面都一致就直接用；否则请求 NIWA，成功就写缓存；失败时如果旧缓存坐标等一致、并且覆盖到 `forecast_days` 的最后一天，就用旧缓存（不算失败）。
+  - 天气缓存：每次取成功就写，记下取了几天；`getWeather` 在缓存不到 `refresh_minutes`、坐标一致、天数够（`forecast_days` 调大后会重新取）时直接用缓存，否则请求。请求失败就返回失败，不拿旧缓存顶替（watcher 会保留上一次的时段并标 `stale`）。
+  - 时区：天气取成功后，按坐标得到的时区写进 `data/timezones.json`。要不要警告由纯函数决定：地点写了 `timezone`、和按坐标得到的不一致，并且是第一次发现，或者两者之一变了，才警告一次。
+  - 公假：每个国家每个年份一个文件 `data/holidays/<国家>-<年>.json`（如 `NZ-2026.json`），存这一年全国的所有公假（带 `counties`；Nager.Date 里不是 `Public` 类型的假日不要），用的时候再按 `holiday_region` 筛选，这样改地区不用重新取。超过 30 天的缓存会重新取一次（政府临时加的假日也能拿到），取不到时继续用旧的。需要的年份是 `home_timezone` 里从今天到 `forecast_days` 最后一天经过的年份。
+  - 能重新获取的缓存（潮汐、天气、公假、时区）读出来损坏或读不了时记一条警告，当作没有缓存；写不进去（磁盘满、没有权限）时也只记警告，照常返回刚取到的数据。数据源从不抛错。
+  - `pnpm fetch:dry [地点 id]`：不写地点 id 就是全部地点。按“天气 → 时区 → 潮汐 → 公假”的顺序取数，用地点时区打印日出日落、高低潮、逐小时天气和预报范围内的公假。会写缓存和 `timezones.json`，不拿锁，不写快照。
 - 验收：用 fixture 测解析、缓存命中、缓存损坏时重新获取、坐标或数据源或基准面变了时潮汐缓存失效、天气缓存写入和读取（坐标变了时失效）、天气比 `forecast_days` 多取 1 天、坐标变了时重新获取时区、HTTP 错误和超时、Open-Meteo 的时间在两个 `TZ` 下解析结果相同、按坐标的时区（和配置的时区不一致时记警告）、潮汐数据源按坐标自动选择（新西兰坐标用 NIWA，海外坐标返回 not supported）和手动指定；`pnpm fetch:dry <地点 id>` 用真实接口打印解析结果；用户拿 NIWA 的潮时、潮高和 LINZ 潮汐表对一遍（四个地点都对，Greenhithe 尤其要看）。
 
 **阶段 4：算时段**（`windows/`，纯函数）
 
-- 找高潮：按数据格式取高潮点，或取比前后都高的局部最大值（取决于阶段 3 的结论）。
+- 找高潮：NIWA 直接返回高低潮点（阶段 3 的结论），取其中 `type: 'high'` 的点。
 - 白天按每次高潮**当天**的日出日落判断（修复原代码里实际没有生效的“只要白天”过滤）。
 - 每项条件是一个小的纯函数，组合起来判断一个窗口，方便以后加条件和返回原因。
 - 展示模板也放在这里，是纯函数 `formatWindow(window)`：生成第二批提醒和早报共用的文字（见阶段 7 的示例）。kayak 不负责发消息，但模板是对时段的描述，放在一处，`windows:dry` 和早报都用同一份输出。接口带 `include=text` 时，每个时段多一个 `text` 字段放这段文字；天气代码的中文描述因此也挪到 kayak 这边（`windows/weather-codes.ts`，从早报的 `codes.ts` 复制过来，以后两边各自维护）。
