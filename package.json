@@ -17,6 +17,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env --import tsx src/index.ts",
     "fetch:dry": "node --env-file-if-exists=.env --import tsx src/fetch-dry.ts",
+    "windows:dry": "node --env-file-if-exists=.env --import tsx src/windows-dry.ts",
     "test": "TZ=UTC vitest run && TZ=Pacific/Auckland vitest run",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",

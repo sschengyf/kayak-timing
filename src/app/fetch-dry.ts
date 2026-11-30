@@ -1,95 +1,41 @@
 import { DateTime } from 'luxon';
-import { logger } from '#/infra/index.js';
-import type { Location } from '#/locations/index.js';
-import {
-  createNiwaSource,
-  type Fetch,
-  getHolidays,
-  getTides,
-  getWeather,
-  readTimezones,
-  recordTimezone,
-  resolveTimezone,
-  type TimezonesFile,
-  writeTimezones,
-} from '#/sources/index.js';
+import type { Fetch } from '#/sources/index.js';
 import { describeHoliday, describeHour, describeSun, describeTide } from './dry-format.js';
-import { loadSetup, type Setup, StartupError } from './setup.js';
+import { gather, type LocationData, pickLocations, type Print } from './gather.js';
+import { loadSetup } from './setup.js';
 
-type Print = (line: string) => void;
-
-function pickLocations(locations: readonly Location[], ids: readonly string[]): Location[] {
-  if (ids.length === 0) return [...locations];
-  const unknown = ids.filter((id) => !locations.some((location) => location.id === id));
-  if (unknown.length > 0) {
-    const known = locations.map((location) => location.id).join(', ');
-    throw new StartupError(`Unknown location id: ${unknown.join(', ')}. Known: ${known}`);
-  }
-  return locations.filter((location) => ids.includes(location.id));
-}
-
-async function fetchLocation(
-  setup: Setup,
-  location: Location,
-  timezones: TimezonesFile,
-  fetchFn: Fetch,
-  now: Date,
-  print: Print,
-): Promise<TimezonesFile> {
-  const { forecastDays } = setup.config.service;
-  const deps = { fetch: fetchFn, dataDir: setup.paths.dataDir, log: logger };
+function printLocation(data: LocationData, forecastDays: number, now: Date, print: Print): void {
+  const { location, timezone: resolved, weather, tides } = data;
   print(`\n${location.id} "${location.name}" (${location.latitude}, ${location.longitude})`);
-
-  // Fresh data every time: this is for checking the sources, not the cache.
-  const weather = await getWeather(deps, location, { now, forecastDays, refreshMinutes: 0 });
-  let updated = timezones;
-  if (weather.ok) {
-    const recorded = recordTimezone(timezones, location, weather.data.timezone);
-    if (recorded.warning !== undefined) logger.warn(recorded.warning);
-    updated = recorded.file;
-  }
-  const resolved = resolveTimezone(location, updated);
-  print(
-    resolved === undefined
-      ? '  timezone: unknown'
-      : `  timezone: ${resolved.timezone} (from ${resolved.source === 'config' ? 'config.toml' : 'coordinates'}); times below are local`,
-  );
-  if (!weather.ok) {
-    print(`  weather: failed: ${weather.reason}`);
-  } else if (resolved !== undefined) {
-    print('  sun:');
-    for (const sun of weather.data.daily) print(`    ${describeSun(sun, resolved.timezone)}`);
-  }
-
-  const timezone = resolved?.timezone;
-  const tides = await getTides(
-    { ...deps, sources: { niwa: createNiwaSource(fetchFn, setup.secrets.niwaApiKey) } },
-    location,
-    { now, forecastDays },
-  );
-  if (!tides.ok) {
-    print(`  tides: failed: ${tides.reason}`);
-  } else if (timezone === undefined) {
-    print('  tides: fetched, but the timezone to show them in is unknown');
+  if (resolved === undefined) {
+    print('  timezone: unknown');
   } else {
-    const start = DateTime.fromJSDate(now, { zone: timezone }).startOf('day');
+    const source = resolved.source === 'config' ? 'config.toml' : 'coordinates';
+    print(`  timezone: ${resolved.timezone} (from ${source}); times below are local`);
+  }
+  const zone = resolved?.timezone;
+  if (!weather.ok) print(`  weather: failed: ${weather.reason}`);
+  else if (zone !== undefined) {
+    print('  sun:');
+    for (const sun of weather.data.daily) print(`    ${describeSun(sun, zone)}`);
+  }
+  if (!tides.ok) print(`  tides: failed: ${tides.reason}`);
+  else if (zone === undefined)
+    print('  tides: fetched, but the timezone to show them in is unknown');
+  else {
+    const start = DateTime.fromJSDate(now, { zone }).startOf('day');
     const end = start.plus({ days: forecastDays }).toMillis();
     print(`  tides (heights above LAT), today and the next ${forecastDays - 1} day(s):`);
-    for (const extreme of tides.data.filter(
-      (item) => item.time >= start.toMillis() && item.time < end,
-    )) {
-      print(`    ${describeTide(extreme, timezone)}`);
-    }
+    const inRange = tides.data.filter((item) => item.time >= start.toMillis() && item.time < end);
+    for (const extreme of inRange) print(`    ${describeTide(extreme, zone)}`);
   }
-
-  if (weather.ok && timezone !== undefined) {
+  if (weather.ok && zone !== undefined) {
     const fromHour = now.getTime() - 60 * 60 * 1000;
     print('  weather by hour, from now:');
     for (const hour of weather.data.hourly.filter((item) => item.time > fromHour)) {
-      print(`    ${describeHour(hour, timezone)}`);
+      print(`    ${describeHour(hour, zone)}`);
     }
   }
-  return updated;
 }
 
 /**
@@ -105,33 +51,28 @@ export async function fetchDry(
   fetchFn: Fetch = fetch,
 ): Promise<void> {
   const setup = await loadSetup(env, cwd);
-  const locations = pickLocations(setup.locations, ids);
   const now = new Date();
-  let timezones = await readTimezones({ dataDir: setup.paths.dataDir, log: logger });
-  for (const location of locations) {
-    timezones = await fetchLocation(setup, location, timezones, fetchFn, now, print);
-  }
-  await writeTimezones({ dataDir: setup.paths.dataDir, log: logger }, timezones);
-
-  const { homeTimezone } = setup.config.user;
+  // Fresh weather every time: this is for checking the sources, not the cache.
+  const gathered = await gather(setup, pickLocations(setup.locations, ids), {
+    fetch: fetchFn,
+    now,
+    refreshMinutes: 0,
+  });
   const { forecastDays } = setup.config.service;
+  for (const data of gathered.locations) printLocation(data, forecastDays, now, print);
+
+  const { holidays } = gathered;
   const region = setup.settings.holidayRegion;
-  const holidays = await getHolidays(
-    { fetch: fetchFn, dataDir: setup.paths.dataDir, log: logger },
-    { now, homeTimezone, forecastDays, region },
-  );
   if (!holidays.ok) {
     print(`\nholidays: failed: ${holidays.reason}`);
     return;
   }
-  const today = DateTime.fromJSDate(now, { zone: homeTimezone });
+  const today = DateTime.fromJSDate(now, { zone: setup.config.user.homeTimezone });
   const first = today.toISODate() ?? '';
   const last = today.plus({ days: forecastDays - 1 }).toISODate() ?? '';
   const inRange = holidays.data.filter((holiday) => holiday.date >= first && holiday.date <= last);
   print(`\nholidays in ${region} from ${first} to ${last}: ${inRange.length === 0 ? 'none' : ''}`);
   for (const holiday of inRange) print(`  ${describeHoliday(holiday)}`);
   const upcoming = holidays.data.filter((holiday) => holiday.date > last).slice(0, 3);
-  if (upcoming.length > 0) {
-    print(`next: ${upcoming.map(describeHoliday).join('; ')}`);
-  }
+  if (upcoming.length > 0) print(`next: ${upcoming.map(describeHoliday).join('; ')}`);
 }

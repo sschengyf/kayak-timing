@@ -2,7 +2,7 @@
 
 盯着预设的几个地点，按潮汐和天气算出接下来几天适合划皮划艇的时段，通过 HTTP 接口提供给早报助手（`my-morning-brief`）等调用方。设计和进度见 [PLAN.md](PLAN.md)。
 
-> 现在是阶段 3：能读配置、合并地点，能从 NIWA、Open-Meteo 和 Nager.Date 取数据（`pnpm fetch:dry`），还不算时段，也没有接口。
+> 现在是阶段 4：能取数据（`pnpm fetch:dry`），能算出好时段（`pnpm windows:dry`），还没有常驻刷新和接口。
 
 ## 第一次运行前
 
@@ -38,6 +38,7 @@ pnpm test && pnpm lint && pnpm typecheck
 pnpm start          # 打印设置和每个地点的摘要；Ctrl-C 退出
 pnpm fetch:dry      # 用真实接口取潮汐、天气和公假，按地点时间打印出来
 pnpm fetch:dry browns-bay   # 只看一个地点
+pnpm windows:dry    # 用真实数据算好时段，按提醒的模板打印，并列出其他高潮被排除的原因
 ```
 
 `fetch:dry` 每次都重新取天气，潮汐每个地点每天只取一次（缓存在 `data/tides/`）。用它把潮时、潮高和 LINZ 官方潮汐表对一遍：潮高是相对最低天文潮面（LAT）的高度。
