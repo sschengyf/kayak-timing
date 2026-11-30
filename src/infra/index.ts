@@ -7,7 +7,7 @@ export type { ServiceConfig, UserConfig } from './config/schema.js';
 export { loadSecrets } from './config/secrets.js';
 export type { Secrets } from './config/secrets.js';
 export { readTomlFile } from './config/toml.js';
-export { readDataFile, writeDataFile } from './data-file.js';
+export { readCacheFile, readDataFile, writeCacheFile, writeDataFile } from './data-file.js';
 export { ensureDataDir, isNotFound, readJsonFile, writeFileAtomic } from './fs.js';
 export type { JsonRead } from './fs.js';
 export { logger, redact, registerSecrets } from './logger.js';

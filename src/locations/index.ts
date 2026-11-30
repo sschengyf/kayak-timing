@@ -1,4 +1,5 @@
 // Public API of locations/.
+export { sameCoordinates } from './coordinates.js';
 export { mergeLocations } from './merge.js';
 export type { Location } from './merge.js';
 export { ConfigLocationSchema, DefaultsSchema } from './schema.js';

@@ -1,6 +1,9 @@
+import { mkdir } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import type { z } from 'zod';
 import { formatIssues } from './config/issues.js';
-import { readJsonFile, writeFileAtomic } from './fs.js';
+import { type JsonRead, readJsonFile, writeFileAtomic } from './fs.js';
+import type { Logger } from './logger.js';
 import { fail, ok, type Result } from './result.js';
 
 /**
@@ -30,3 +33,46 @@ export async function readDataFile<S extends z.ZodType>(
 export function writeDataFile(path: string, value: unknown): Promise<void> {
   return writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
 }
+
+/**
+ * Reads a cache file in data/ (tides, weather, holidays, timezones). These can
+ * be fetched again, so a corrupt one is logged and treated as missing.
+ */
+export async function readCacheFile<S extends z.ZodType>(
+  path: string,
+  schema: S,
+  log: Pick<Logger, 'warn'>,
+): Promise<z.output<S> | undefined> {
+  let read: JsonRead;
+  try {
+    read = await readJsonFile(path);
+  } catch (error) {
+    log.warn(`${path} cannot be read (${errorCode(error)}); fetching again`);
+    return undefined;
+  }
+  if (read.kind === 'missing') return undefined;
+  const parsed = read.kind === 'ok' ? schema.safeParse(read.data) : undefined;
+  if (parsed?.success) return parsed.data;
+  log.warn(`${path} is corrupt; ignoring it and fetching again`);
+  return undefined;
+}
+
+/**
+ * Writes a cache file, creating its subdirectory (data/tides/ etc.) first.
+ * Never throws: a full or read-only disk loses the cache, not the data just fetched.
+ */
+export async function writeCacheFile(
+  path: string,
+  value: unknown,
+  log: Pick<Logger, 'warn'>,
+): Promise<void> {
+  try {
+    await mkdir(dirname(path), { recursive: true });
+    await writeDataFile(path, value);
+  } catch (error) {
+    log.warn(`${path} cannot be written (${errorCode(error)}); continuing without the cache`);
+  }
+}
+
+const errorCode = (error: unknown) =>
+  (error as NodeJS.ErrnoException | undefined)?.code ?? String(error);

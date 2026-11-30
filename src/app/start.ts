@@ -1,19 +1,7 @@
-import { ensureDataDir, loadSecrets, logger, registerSecrets, type Result } from '#/infra/index.js';
-import { locationState, mergeLocations, readLocationsFile } from '#/locations/index.js';
-import { effectiveSettings, readSettingsFile } from '#/settings/index.js';
-import { loadConfig } from './config.js';
-import { resolvePaths } from './paths.js';
+import { logger } from '#/infra/index.js';
+import { locationState } from '#/locations/index.js';
+import { loadSetup } from './setup.js';
 import { describeLocation, describeSettings } from './summary.js';
-
-/** A startup problem the user can fix; logged without a stack trace. */
-export class StartupError extends Error {
-  override name = 'StartupError';
-}
-
-function unwrap<T>(result: Result<T>): T {
-  if (!result.ok) throw new StartupError(result.reason);
-  return result.data;
-}
 
 // The watcher (stage 5a) and the HTTP API (stage 5b) plug in here.
 const IDLE_TICK_MS = 60_000;
@@ -22,31 +10,7 @@ export async function start(
   env: Readonly<Record<string, string | undefined>>,
   cwd: string,
 ): Promise<void> {
-  const paths = resolvePaths(env, cwd);
-  const configResult = await loadConfig(paths.config);
-  const secretsResult = loadSecrets(env);
-  // Report config and secret problems together, so one round of fixes is enough.
-  const problems = [configResult, secretsResult].flatMap((result) =>
-    result.ok ? [] : [result.reason],
-  );
-  if (problems.length > 0) throw new StartupError(problems.join('\n'));
-  const config = unwrap(configResult);
-  const secrets = unwrap(secretsResult);
-  registerSecrets([secrets.niwaApiKey, secrets.apiToken]);
-  unwrap(await ensureDataDir(paths.dataDir));
-
-  const settings = effectiveSettings(
-    config.restDays,
-    config.availability,
-    unwrap(await readSettingsFile(paths.dataDir)),
-  );
-  const locations = unwrap(
-    mergeLocations(
-      config.locations,
-      unwrap(await readLocationsFile(paths.dataDir)),
-      config.defaults,
-    ),
-  );
+  const { paths, config, settings, locations } = await loadSetup(env, cwd);
 
   const now = new Date();
   logger.info(`Config loaded from ${paths.config}; data in ${paths.dataDir}`);

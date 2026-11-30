@@ -1,2 +1,5 @@
 # pnpm writes this file in its own format.
 pnpm-lock.yaml
+
+# Recorded API responses, kept byte for byte.
+test/fixtures/
