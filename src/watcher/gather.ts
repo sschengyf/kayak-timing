@@ -1,4 +1,4 @@
-import { logger, type Result } from '#/infra/index.js';
+import type { Logger, Result } from '#/infra/index.js';
 import type { Location } from '#/locations/index.js';
 import type { Holiday } from '#/settings/index.js';
 import {
@@ -15,10 +15,17 @@ import {
   type Weather,
   writeTimezones,
 } from '#/sources/index.js';
-import { type Setup, StartupError } from './setup.js';
 
-/** Where the dry-run commands write their output. */
-export type Print = (line: string) => void;
+/** What fetching needs; the service and the dry-run commands each build one. */
+export interface GatherContext {
+  fetch: Fetch;
+  log: Logger;
+  dataDir: string;
+  niwaApiKey: string;
+  homeTimezone: string;
+  forecastDays: number;
+  holidayRegion: string;
+}
 
 export interface LocationData {
   location: Location;
@@ -32,33 +39,21 @@ export interface Gathered {
   holidays: Result<Holiday[]>;
 }
 
-/** All locations, or the ones named; an unknown id is an error listing the known ones. */
-export function pickLocations(locations: readonly Location[], ids: readonly string[]): Location[] {
-  if (ids.length === 0) return [...locations];
-  const unknown = ids.filter((id) => !locations.some((location) => location.id === id));
-  if (unknown.length > 0) {
-    const known = locations.map((location) => location.id).join(', ');
-    throw new StartupError(`Unknown location id: ${unknown.join(', ')}. Known: ${known}`);
-  }
-  return locations.filter((location) => ids.includes(location.id));
-}
-
 /**
  * Fetches weather, then tides, for each location, and the holidays, through
- * the caches; records each timezone from the coordinates. For the dry-run
- * commands now; the watcher takes this over in stage 5a.
+ * the caches; records each timezone from the coordinates.
  */
 export async function gather(
-  setup: Setup,
+  context: GatherContext,
   locations: readonly Location[],
-  options: { fetch: Fetch; now: Date; refreshMinutes: number },
+  options: { now: Date; refreshMinutes: number },
 ): Promise<Gathered> {
   const { now, refreshMinutes } = options;
-  const { forecastDays } = setup.config.service;
-  const deps = { fetch: options.fetch, dataDir: setup.paths.dataDir, log: logger };
+  const { forecastDays, log } = context;
+  const deps = { fetch: context.fetch, dataDir: context.dataDir, log };
   const tideDeps = {
     ...deps,
-    sources: { niwa: createNiwaSource(options.fetch, setup.secrets.niwaApiKey) },
+    sources: { niwa: createNiwaSource(context.fetch, context.niwaApiKey) },
   };
   let timezones = await readTimezones(deps);
   const gathered: LocationData[] = [];
@@ -66,7 +61,7 @@ export async function gather(
     const weather = await getWeather(deps, location, { now, forecastDays, refreshMinutes });
     if (weather.ok) {
       const recorded = recordTimezone(timezones, location, weather.data.timezone);
-      if (recorded.warning !== undefined) logger.warn(recorded.warning);
+      if (recorded.warning !== undefined) log.warn(recorded.warning);
       timezones = recorded.file;
     }
     const tides = await getTides(tideDeps, location, { now, forecastDays });
@@ -75,9 +70,9 @@ export async function gather(
   await writeTimezones(deps, timezones);
   const holidays = await getHolidays(deps, {
     now,
-    homeTimezone: setup.config.user.homeTimezone,
+    homeTimezone: context.homeTimezone,
     forecastDays,
-    region: setup.settings.holidayRegion,
+    region: context.holidayRegion,
   });
   return { locations: gathered, holidays };
 }

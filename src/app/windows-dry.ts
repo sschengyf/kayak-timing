@@ -3,8 +3,10 @@ import { locationState } from '#/locations/index.js';
 import type { Holiday } from '#/settings/index.js';
 import { logger } from '#/infra/index.js';
 import { type Fetch, readTimezones, resolveTimezone } from '#/sources/index.js';
-import { computeWindows, formatWindow } from '#/windows/index.js';
-import { gather, type LocationData, pickLocations, type Print } from './gather.js';
+import { evaluate, gather, type LocationData, usableInputs } from '#/watcher/index.js';
+import { formatWindow } from '#/windows/index.js';
+import { pickLocations, type Print } from './dry-run.js';
+import { gatherContext } from './gather-context.js';
 import { loadSetup, type Setup } from './setup.js';
 
 function printLocation(
@@ -14,29 +16,16 @@ function printLocation(
   now: Date,
   print: Print,
 ): void {
-  const { location, timezone, weather, tides } = data;
+  const { location } = data;
   const { homeTimezone } = setup.config.user;
   print(`\n== ${location.id} "${location.name}"`);
-  const state = locationState({ ...location, timezone: timezone?.timezone }, now, homeTimezone);
-  if (state !== 'active') {
-    print(`  ${state}; not calculated`);
+  const inputs = usableInputs(data);
+  if (!inputs.ok) {
+    print(`  error: ${inputs.reason}`);
     return;
   }
-  const problems = [
-    ...(timezone === undefined ? ['timezone unknown'] : []),
-    ...(weather.ok ? [] : [`weather: ${weather.reason}`]),
-    ...(tides.ok ? [] : [`tides: ${tides.reason}`]),
-  ];
-  if (timezone === undefined || !weather.ok || !tides.ok) {
-    print(`  error: ${problems.join('; ')}`);
-    return;
-  }
-  const zone = timezone.timezone;
-  const result = computeWindows({
-    location,
-    timezone: zone,
-    tides: tides.data,
-    weather: weather.data,
+  const zone = inputs.data.timezone;
+  const result = evaluate(location, inputs.data, {
     holidays,
     settings: setup.settings,
     now,
@@ -81,8 +70,7 @@ export async function windowsDry(
     print(`\n== ${location.id} "${location.name}": ${state}; not calculated`);
   }
   const active = picked.filter((entry) => entry.state === 'active').map((entry) => entry.location);
-  const gathered = await gather(setup, active, {
-    fetch: fetchFn,
+  const gathered = await gather(gatherContext(setup, fetchFn), active, {
     now,
     refreshMinutes: setup.config.service.refreshMinutes,
   });

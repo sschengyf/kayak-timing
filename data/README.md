@@ -2,7 +2,7 @@
 
 程序运行时产生的所有数据都在这里（Docker 里挂载为 `/app/data`）。除了这个 README，目录里的内容都不提交 git。
 
-阶段 2 起读取 `locations.json` 和 `settings.json`（不存在时当作空）；阶段 3 起 `pnpm fetch:dry` 会写潮汐、天气、公假缓存和 `timezones.json`。全部文件（见 PLAN.md 第 5 节）：
+阶段 2 起读取 `locations.json` 和 `settings.json`（不存在时当作空）；阶段 3 起 `pnpm fetch:dry` 会写潮汐、天气、公假缓存和 `timezones.json`；阶段 5a 起 `pnpm start` 会写 `snapshot.json` 和 `app.lock`。全部文件（见 PLAN.md 第 5 节）：
 
 | 文件                        | 内容                                           | 损坏时               |
 | --------------------------- | ---------------------------------------------- | -------------------- |

@@ -1,4 +1,5 @@
 import { DateTime } from 'luxon';
+import { z } from 'zod';
 
 /** A public holiday that applies to the user (already filtered to their region). */
 export interface Holiday {
@@ -6,10 +7,13 @@ export interface Holiday {
   name: string;
 }
 
-export type DayType =
-  | { type: 'workday' }
-  | { type: 'rest_day'; reason: 'holiday'; holidayName: string }
-  | { type: 'rest_day'; reason: 'weekend' | 'extra' };
+export const DayTypeSchema = z.union([
+  z.object({ type: z.literal('workday') }),
+  z.object({ type: z.literal('rest_day'), reason: z.literal('holiday'), holidayName: z.string() }),
+  z.object({ type: z.literal('rest_day'), reason: z.enum(['weekend', 'extra']) }),
+]);
+
+export type DayType = z.output<typeof DayTypeSchema>;
 
 const SATURDAY = 6;
 

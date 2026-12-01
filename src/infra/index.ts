@@ -10,6 +10,8 @@ export { readTomlFile } from './config/toml.js';
 export { readCacheFile, readDataFile, writeCacheFile, writeDataFile } from './data-file.js';
 export { ensureDataDir, isNotFound, readJsonFile, writeFileAtomic } from './fs.js';
 export type { JsonRead } from './fs.js';
+export { acquireLock, isProcessAlive } from './lock.js';
+export type { Lock } from './lock.js';
 export { logger, redact, registerSecrets } from './logger.js';
 export type { Logger } from './logger.js';
 export { fail, ok } from './result.js';

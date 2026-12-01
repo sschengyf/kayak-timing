@@ -1,16 +1,32 @@
-import { logger } from '#/infra/index.js';
+import { hostname } from 'node:os';
+import { join } from 'node:path';
+import { acquireLock, isProcessAlive, logger } from '#/infra/index.js';
 import { locationState } from '#/locations/index.js';
-import { loadSetup } from './setup.js';
+import { createWatcher, gather, readSnapshot, writeSnapshot } from '#/watcher/index.js';
+import { gatherContext } from './gather-context.js';
+import { loadSetup, unwrap } from './setup.js';
+import { createShutdown } from './shutdown.js';
 import { describeLocation, describeSettings } from './summary.js';
 
-// The watcher (stage 5a) and the HTTP API (stage 5b) plug in here.
-const IDLE_TICK_MS = 60_000;
+// How long SIGTERM waits for a refresh in progress; compose.yaml's stop_grace_period is longer.
+const SHUTDOWN_WAIT_MS = 10_000;
 
 export async function start(
   env: Readonly<Record<string, string | undefined>>,
   cwd: string,
 ): Promise<void> {
-  const { paths, config, settings, locations } = await loadSetup(env, cwd);
+  const setup = await loadSetup(env, cwd);
+  const { paths, config, settings, locations } = setup;
+  const lock = unwrap(
+    await acquireLock(join(paths.dataDir, 'app.lock'), {
+      pid: process.pid,
+      hostname: hostname(),
+      now: new Date(),
+      isAlive: isProcessAlive,
+    }),
+  );
+
+  const initial = await readSnapshot(paths.dataDir, logger);
 
   const now = new Date();
   logger.info(`Config loaded from ${paths.config}; data in ${paths.dataDir}`);
@@ -21,17 +37,36 @@ export async function start(
     logger.info(`  ${describeLocation(location, state)}`);
   }
 
-  // Keeps the event loop alive until a signal arrives; the watcher's
-  // once-a-minute check takes over this role in stage 5a.
-  const idle = setInterval(() => undefined, IDLE_TICK_MS);
-  let stopping = false;
-  const shutdown = (signal: string) => {
-    if (stopping) return;
-    stopping = true;
-    logger.info(`Received ${signal}, shutting down`);
-    clearInterval(idle);
-  };
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  logger.info('kayak started (stage 2: config and locations loaded; no data or API yet)');
+  const context = gatherContext(setup, fetch);
+  const watcher = createWatcher({
+    initial,
+    gather: (picked, options) => gather(context, picked, options),
+    saveSnapshot: (snapshot) => writeSnapshot(paths.dataDir, snapshot, logger),
+    locations: () => locations,
+    settings: () => settings,
+    homeTimezone: config.user.homeTimezone,
+    forecastDays: config.service.forecastDays,
+    refreshMinutes: config.service.refreshMinutes,
+    log: logger,
+    clock: () => new Date(),
+    every: (tick, ms) => {
+      const timer = setInterval(tick, ms);
+      return () => clearInterval(timer);
+    },
+  });
+
+  const shutdown = createShutdown({
+    stop: (ms) => watcher.stop(ms),
+    lock,
+    log: logger,
+    exit: (code) => process.exit(code),
+    waitMs: SHUTDOWN_WAIT_MS,
+  });
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+
+  void watcher.start();
+  logger.info(
+    `kayak started (stage 5a: refreshing every ${config.service.refreshMinutes} minutes; no API yet)`,
+  );
 }

@@ -42,18 +42,19 @@ export async function readCacheFile<S extends z.ZodType>(
   path: string,
   schema: S,
   log: Pick<Logger, 'warn'>,
+  redo = 'fetching again',
 ): Promise<z.output<S> | undefined> {
   let read: JsonRead;
   try {
     read = await readJsonFile(path);
   } catch (error) {
-    log.warn(`${path} cannot be read (${errorCode(error)}); fetching again`);
+    log.warn(`${path} cannot be read (${errorCode(error)}); ${redo}`);
     return undefined;
   }
   if (read.kind === 'missing') return undefined;
   const parsed = read.kind === 'ok' ? schema.safeParse(read.data) : undefined;
   if (parsed?.success) return parsed.data;
-  log.warn(`${path} is corrupt; ignoring it and fetching again`);
+  log.warn(`${path} is corrupt; ignoring it and ${redo}`);
   return undefined;
 }
 
@@ -65,12 +66,13 @@ export async function writeCacheFile(
   path: string,
   value: unknown,
   log: Pick<Logger, 'warn'>,
+  lost = 'continuing without the cache',
 ): Promise<void> {
   try {
     await mkdir(dirname(path), { recursive: true });
     await writeDataFile(path, value);
   } catch (error) {
-    log.warn(`${path} cannot be written (${errorCode(error)}); continuing without the cache`);
+    log.warn(`${path} cannot be written (${errorCode(error)}); ${lost}`);
   }
 }
 

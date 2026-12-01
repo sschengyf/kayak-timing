@@ -1,5 +1,5 @@
 // Public API of settings/.
-export { dayType } from './day-type.js';
+export { dayType, DayTypeSchema } from './day-type.js';
 export type { DayType, Holiday } from './day-type.js';
 export { effectiveSettings } from './effective.js';
 export type { Settings } from './effective.js';

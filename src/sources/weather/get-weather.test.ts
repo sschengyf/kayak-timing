@@ -53,6 +53,13 @@ describe('getWeather', () => {
     expect(later.ok && later.data.fetchedAt).toBe(minutesLater(60).getTime());
   });
 
+  it('fetches again when the cache was fetched "in the future", after the clock was set back', async () => {
+    const { fetch, deps } = await setup(await forecastResponse(), await forecastResponse());
+    await getWeather(deps, brownsBay, options(minutesLater(24 * 60)));
+    await getWeather(deps, brownsBay, options(NOW));
+    expect(fetch.calls).toHaveLength(2);
+  });
+
   it('fetches again when forecast_days grows beyond what the cache holds', async () => {
     const { fetch, deps } = await setup(await forecastResponse(), await forecastResponse());
     await getWeather(deps, brownsBay, options(NOW));

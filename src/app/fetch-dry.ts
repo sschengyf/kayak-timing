@@ -1,7 +1,9 @@
 import { DateTime } from 'luxon';
 import type { Fetch } from '#/sources/index.js';
+import { gather, type LocationData } from '#/watcher/index.js';
 import { describeHoliday, describeHour, describeSun, describeTide } from './dry-format.js';
-import { gather, type LocationData, pickLocations, type Print } from './gather.js';
+import { pickLocations, type Print } from './dry-run.js';
+import { gatherContext } from './gather-context.js';
 import { loadSetup } from './setup.js';
 
 function printLocation(data: LocationData, forecastDays: number, now: Date, print: Print): void {
@@ -53,11 +55,14 @@ export async function fetchDry(
   const setup = await loadSetup(env, cwd);
   const now = new Date();
   // Fresh weather every time: this is for checking the sources, not the cache.
-  const gathered = await gather(setup, pickLocations(setup.locations, ids), {
-    fetch: fetchFn,
-    now,
-    refreshMinutes: 0,
-  });
+  const gathered = await gather(
+    gatherContext(setup, fetchFn),
+    pickLocations(setup.locations, ids),
+    {
+      now,
+      refreshMinutes: 0,
+    },
+  );
   const { forecastDays } = setup.config.service;
   for (const data of gathered.locations) printLocation(data, forecastDays, now, print);
 

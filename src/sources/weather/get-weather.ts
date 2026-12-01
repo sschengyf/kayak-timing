@@ -54,7 +54,9 @@ export async function getWeather(
   const days = options.forecastDays + 1;
   const cached = await readWeatherCache(deps, location);
   const maxAgeMs = options.refreshMinutes * 60_000;
-  const fresh = cached !== undefined && options.now.getTime() - cached.fetchedAt < maxAgeMs;
+  const age = cached === undefined ? undefined : options.now.getTime() - cached.fetchedAt;
+  // A fetch time in the future means the clock was wrong then: not fresh.
+  const fresh = cached !== undefined && age !== undefined && age >= 0 && age < maxAgeMs;
   if (fresh && cached.days >= days) return ok(cached);
   const fetched = await fetchForecast(deps.fetch, location.latitude, location.longitude, days);
   if (!fetched.ok) return fetched;

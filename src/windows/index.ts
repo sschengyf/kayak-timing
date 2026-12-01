@@ -2,4 +2,5 @@
 export { toCompass } from './compass.js';
 export { computeWindows } from './compute.js';
 export { formatWindow } from './format.js';
-export type { WindowInput } from './types.js';
+export { GoodWindowSchema } from './types.js';
+export type { GoodWindow, WindowInput, WindowResult } from './types.js';
