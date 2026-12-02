@@ -389,6 +389,24 @@ KAYAK_API_TOKEN=...     # 自己生成：openssl rand -hex 32；早报的 .env �
 
 - 第 4 节的全部接口，鉴权用常量时间比较，输入限制按第 4 节；增删、暂停地点和切换设置都交给 watcher 排队。
 - `compose.yaml`：创建并加入网络 `kayak-net`（见第 5 节），端口只绑定 `127.0.0.1`，healthcheck 调 `/health`。
+- 实现细节（阶段 5b 开始时定下）：
+  - **结构**：`api/` 里每组接口一个文件，处理函数是 `(请求) → { status, body }`，不碰 `node:http`；`server.ts` 只负责 HTTP（读请求体、鉴权、路由、写 JSON）。接口测试用真实的 store、watcher（取数函数是假的）和 HTTP 服务（随机端口），这样鉴权、路由和处理函数一起覆盖到。请求和响应的 zod schema 放在 `api/schemas.ts`，是唯一来源。
+  - **监听地址**：环境变量 `KAYAK_HOST`，默认 `127.0.0.1`（本机 `pnpm start` 时同一 Wi-Fi 的设备访问不到）；`compose.yaml` 设成 `0.0.0.0`，再由端口映射 `127.0.0.1:8787:8787` 限制在本机。端口来自 `[service] port`；改了端口要同时改 `compose.yaml` 的映射。
+  - **鉴权**：两边各取 SHA-256 再用 `timingSafeEqual` 比较（长度不同也不提前返回）。`Bearer` 不分大小写（HTTP 规定如此），token 区分。缺少或不对都是 401 `{ "error": "missing or invalid bearer token" }`。
+  - **错误**：都是 `{ "error": "<英文说明>" }`。400 参数或请求体不合法（指出字段）；401；404 路径或地点不存在；405 方法不对（带 `Allow`）；409 和配置里的地点冲突；413 请求体超过 16 KB；503 服务正在关闭；500 只用于写 `data/` 失败这类本服务自己的问题。查询参数也是严格的：不认识的参数（比如把 `days` 写成 `day`）返回 400。
+  - **`GET /v1/windows`**：`location` 是不存在的 id 时 404；存在但暂停或过期时返回空的 `locations`。`days` 必须是 1 到 `forecast_days` 的整数，按高潮时间落在地点时区的哪一天判断（和阶段 4 一致），再去掉已经结束（`end <= now`）的时段。刚加的地点还没刷新过时 `status: "error"`、`error: "not refreshed yet"`、`timezone` 可能是 `null`。`updatedAt` 是上次成功的时间（UTC），从来没成功过时是 `null`。
+  - **`GET /health`**：`lastRefreshAt` 是所有地点里最近一次成功的时间。没有活动地点时 `ok: true`；否则距 `lastRefreshAt` 不超过 `max_stale_hours` 才 `ok: true`。`ok: false` 时状态码 503，Docker healthcheck 据此显示 unhealthy（`start_period` 留给启动那轮刷新）。镜像里没有 curl，healthcheck 用 `node -e` 发请求。
+  - **`GET /v1/locations`**：每个地点 `id`、`name`、`latitude`、`longitude`、`timezone`（不知道时 `null`）、`timezoneSource`（`config` / `coordinates` / `null`）、`tideSource`（`niwa` / `null`，`null` 即这里还不支持潮汐）、`minTideM`、`avoidWindFrom`、`thresholds`、`source`、`state`、`expires`。
+  - **写操作排队**：watcher 加一个 `run(job)`，在同一个队列里执行任意任务；任务里可以要求重算或忘掉某个地点（去掉它的内存数据和快照条目），都在同一步里完成。增删、暂停地点和切换设置的处理函数把“检查是否冲突 → 写 `data/locations.json` 或 `data/settings.json` → 更新内存里的列表 → 需要时重算 → 生成响应”整个作为一个任务，所以正在进行的刷新、别的请求都不会插在中间，响应里的设置和时段总是一致的。需要请求上游的刷新在这个任务之后另外排队。内存里的地点和设置由 `api/store.ts` 持有，watcher 每次任务开始时从它读。写文件失败时内存不变，返回 500。
+  - **什么时候返回**：`PATCH /v1/settings` 和暂停等重算做完再返回（只用内存里的数据，很快），响应之后立刻 `GET` 就能看到新结果。`PUT` 新建、替换地点和恢复地点只等文件写好就返回，对这个地点的刷新在后台排队（可能要请求上游）；刷新完成前它在 `/v1/windows` 里是 `not refreshed yet`（新地点、换了地方的替换、恢复的地点：暂停时它的数据已经去掉）或上一次的结果（同一个地方的替换）。
+  - **`PUT /v1/locations/<id>`**：请求体就是 `locations.json` 里一个地点的字段，camelCase，不带 `id`（以路径为准），不认识的字段返回 400。新建返回 201，替换返回 200，响应体是这个地点（格式同 `GET /v1/locations` 的一项）。替换保留原来的暂停状态。替换时坐标、`tideSource` 或 `timezone` 变了，就当作新地点：丢掉内存里的数据和快照条目，不拿原来那个地方的时段顶替；只改名字、阈值等时保留，等刷新完成后按新设置重算。
+  - **`PATCH /v1/locations/<id>`**：`{ "paused": true | false }`，返回这个地点。状态没变时也返回 200，不排任务。
+  - **`DELETE /v1/locations/<id>`**：返回 204。同时删掉这个地点的 `tides/`、`weather/` 缓存和 `timezones.json` 里的条目，再重算一次（快照条目随之去掉）。
+  - **`GET` / `PATCH /v1/settings`**：都返回 `{ "restDaysOnly": true, "restDaysOnlySource": "config" | "runtime" }`。
+  - **日志**：每个请求一行（方法、路径、状态码、耗时），不含查询参数以外的内容，不含请求头；`/health` 不记（Docker 每 30 秒调一次）。
+  - **关闭**：第一次 SIGTERM / SIGINT 先停止接受新连接，再按阶段 5a 停 watcher；排队中被丢掉的写操作返回 503。
+  - **启动顺序**：阶段 5a 的顺序，在开始刷新前先监听端口；端口被占用时删锁、报错退出（`port 8787 is already in use`），不开始取数。
+  - **`docs/api.md`**：中文写每个接口的参数、响应和错误，带 JSON 示例；测试把文档里每个标了 schema 名的示例拿出来用对应的 zod schema 校验。
 - 验收：接口测试（401、400、409、`days` 越界、`days` 按地点时区的日历天（含夏令时切换那天）、打开工作日后原来被过滤的工作日时段立即出现且没有请求上游、带和不带 `include=text`（不带时没有 `text` 字段，其余字段完全相同）、`include` 取非法值、请求体过大、`stale` 和 `error`、已结束的时段被过滤、切换 `restDaysOnly` 后结果立即变化且重启后保持、删除地点后快照和缓存一起清掉、暂停和恢复（含配置里的地点）、过期地点不出现在 `/v1/windows`、海外坐标的地点是 `error` 且不影响其他地点）；在 Docker 里跑起来，用 `curl` 调通全部接口，`docker compose ps` 显示 healthy，从加入 `kayak-net` 的另一个容器能访问 `http://kayak:8787`；先删掉 `kayak-net` 网络再 `docker compose up`，确认能自己创建。
 
 第一批做完后，用户先单独用几天，确认时段判断靠谱，再开始第二批。
