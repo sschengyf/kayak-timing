@@ -295,7 +295,7 @@ KAYAK_API_TOKEN=...     # 自己生成：openssl rand -hex 32；早报的 .env �
 - `snapshot.json`、`timezones.json`、`tides/`、`weather/`、`holidays/` 是能重新获取的缓存：记一条警告，丢掉重新取；
 - `locations.json`、`settings.json` 是用户的数据：**启动报错并说明是哪个文件**，不自动覆盖，等用户修好或删掉。
 
-**网络和端口**：kayak 和早报的容器都加入 Docker 网络 `kayak-net`，早报用 `http://kayak:8787` 访问。网络由 kayak 的 `compose.yaml` 创建（`networks: kayak-net: name: kayak-net`，不标 `external`），早报那边标成 `external: true` 引用；所以要先启动 kayak，README 写明这一点。主机端口只绑定 `127.0.0.1:8787`，留给本机用 `curl` 调试，同一 Wi-Fi 下的其他设备访问不到。
+**网络和端口**：主机端口只绑定 `127.0.0.1:8787`，同一 Wi-Fi 下的其他设备访问不到。本机用 `curl` 调试；早报的容器用 `http://host.docker.internal:8787` 访问，和它连 Mac 上的 Ollama 一样（2026-12-02 用户选定，实测可以访问）。原来打算让两边加入同一个 Docker 网络 `kayak-net`，但早报的 compose 是所有用户共用一个模板，而 kayak 只是部分人的可选功能：写进模板会让所有人的容器都依赖 kayak 先启动，只写给个别人又要手工改 compose。以后搬到 Linux 服务器时（`host.docker.internal` 在那里访问不到只绑 `127.0.0.1` 的端口），和 Ollama 一起改成同一个网络，早报那边只改 `url`。
 
 ## 6. 实现阶段
 
@@ -388,7 +388,7 @@ KAYAK_API_TOKEN=...     # 自己生成：openssl rand -hex 32；早报的 .env �
 **阶段 5b：HTTP 接口和部署**（`api/`、`app/`）
 
 - 第 4 节的全部接口，鉴权用常量时间比较，输入限制按第 4 节；增删、暂停地点和切换设置都交给 watcher 排队。
-- `compose.yaml`：创建并加入网络 `kayak-net`（见第 5 节），端口只绑定 `127.0.0.1`，healthcheck 调 `/health`。
+- `compose.yaml`：创建并加入网络 `kayak-net`（见第 5 节；阶段 6 去掉了，改成 `host.docker.internal`），端口只绑定 `127.0.0.1`，healthcheck 调 `/health`。
 - 实现细节（阶段 5b 开始时定下）：
   - **结构**：`api/` 里每组接口一个文件，处理函数是 `(请求) → { status, body }`，不碰 `node:http`；`server.ts` 只负责 HTTP（读请求体、鉴权、路由、写 JSON）。接口测试用真实的 store、watcher（取数函数是假的）和 HTTP 服务（随机端口），这样鉴权、路由和处理函数一起覆盖到。请求和响应的 zod schema 放在 `api/schemas.ts`，是唯一来源。
   - **监听地址**：环境变量 `KAYAK_HOST`，默认 `127.0.0.1`（本机 `pnpm start` 时同一 Wi-Fi 的设备访问不到）；`compose.yaml` 设成 `0.0.0.0`，再由端口映射 `127.0.0.1:8787:8787` 限制在本机。端口来自 `[service] port`；改了端口要同时改 `compose.yaml` 的映射。
@@ -407,7 +407,7 @@ KAYAK_API_TOKEN=...     # 自己生成：openssl rand -hex 32；早报的 .env �
   - **关闭**：第一次 SIGTERM / SIGINT 先停止接受新连接，再按阶段 5a 停 watcher；排队中被丢掉的写操作返回 503。
   - **启动顺序**：阶段 5a 的顺序，在开始刷新前先监听端口；端口被占用时删锁、报错退出（`port 8787 is already in use`），不开始取数。
   - **`docs/api.md`**：中文写每个接口的参数、响应和错误，带 JSON 示例；测试把文档里每个标了 schema 名的示例拿出来用对应的 zod schema 校验。
-- 验收：接口测试（401、400、409、`days` 越界、`days` 按地点时区的日历天（含夏令时切换那天）、打开工作日后原来被过滤的工作日时段立即出现且没有请求上游、带和不带 `include=text`（不带时没有 `text` 字段，其余字段完全相同）、`include` 取非法值、请求体过大、`stale` 和 `error`、已结束的时段被过滤、切换 `restDaysOnly` 后结果立即变化且重启后保持、删除地点后快照和缓存一起清掉、暂停和恢复（含配置里的地点）、过期地点不出现在 `/v1/windows`、海外坐标的地点是 `error` 且不影响其他地点）；在 Docker 里跑起来，用 `curl` 调通全部接口，`docker compose ps` 显示 healthy，从加入 `kayak-net` 的另一个容器能访问 `http://kayak:8787`；先删掉 `kayak-net` 网络再 `docker compose up`，确认能自己创建。
+- 验收：接口测试（401、400、409、`days` 越界、`days` 按地点时区的日历天（含夏令时切换那天）、打开工作日后原来被过滤的工作日时段立即出现且没有请求上游、带和不带 `include=text`（不带时没有 `text` 字段，其余字段完全相同）、`include` 取非法值、请求体过大、`stale` 和 `error`、已结束的时段被过滤、切换 `restDaysOnly` 后结果立即变化且重启后保持、删除地点后快照和缓存一起清掉、暂停和恢复（含配置里的地点）、过期地点不出现在 `/v1/windows`、海外坐标的地点是 `error` 且不影响其他地点）；在 Docker 里跑起来，用 `curl` 调通全部接口，`docker compose ps` 显示 healthy，从加入 `kayak-net` 的另一个容器能访问 `http://kayak:8787`（阶段 6 改成从另一个容器经 `host.docker.internal` 访问）；先删掉 `kayak-net` 网络再 `docker compose up`，确认能自己创建。
 
 第一批做完后，用户先单独用几天，确认时段判断靠谱，再开始第二批。
 
@@ -419,8 +419,13 @@ KAYAK_API_TOKEN=...     # 自己生成：openssl rand -hex 32；早报的 .env �
 
 - `sources/kayak/`：调 `GET /v1/windows?include=text`（小节和提醒用 `text`，去重、`stale` 判断、提前量和聊天上下文用数据），用那边自己的 zod schema 校验响应（两个仓库不共享代码，接口靠 `/v1` 和 `docs/api.md` 约定）。
 - 早报里加“🛶 划船”一节：**直接用接口返回的 `text`，原样附在模型生成的正文后面，不交给模型改写**（2026-11-29 用户决定）。模型只需要知道有这一节（例如提示词里说明“划船信息另附，不用复述”），聊天追问时把这些数据放进上下文。
-- 没有好时段时这一节写“未来 N 天没有合适的时段”（N 取 kayak 的 `forecast_days`，不写死）或者不写（实施时请用户定）；kayak 服务连不上时写“划船数据获取失败”；地点 `stale` 时注明“数据 X 小时未更新”，`error` 时写“数据获取失败”；其他部分照常。
-- 配置 `[kayak] enabled`、`url`（`http://kayak:8787`，早报的 `compose.yaml` 以 `external: true` 加入 kayak 创建的网络 `kayak-net`，README 写明先启动 kayak），token 放 `.env`。
+- 没有好时段时这一节写“未来 N 天没有合适的时段”（N 取 kayak 的 `forecast_days`，不写死；2026-12-02 用户选定写这一行）；kayak 服务连不上时写“划船数据获取失败”；地点 `stale` 时注明“数据 X 小时未更新”，`error` 时写“数据获取失败”；其他部分照常。
+- 配置 `[kayak] enabled`、`url`（容器里是 `http://host.docker.internal:8787`，见第 5 节“网络和端口”），token 放 `.env`。这是个人可选的功能，默认关闭。
+- 细化后的内容在早报 PLAN.md 的阶段 10（2026-12-02）。和上面不同的地方：写早报的模型看不到划船数据，提示词不改；聊天上下文用和小节相同的文字，不是原始数据。
+- **这个仓库要配合改的**：
+  - `GET /v1/windows` 的响应顶层加 `days`（这次返回几天：请求的 `days`，不写时是 `forecast_days`），早报用它写“未来 N 天”。
+  - `compose.yaml` 去掉 `kayak-net`；README 和 `docs/api.md` 改成早报用 `host.docker.internal:8787` 访问。
+  - 验收：接口测试检查 `days`（不写和写了 `days` 两种）；`docs/api.md` 的例子通过 schema 测试；重建容器后 healthy，从另一个容器经 `host.docker.internal` 访问 `/health` 返回 200。
 
 **阶段 7：主动提醒**
 
