@@ -10,13 +10,12 @@ services:
     env_file: .env
     environment:
       # Listen on every interface inside the container; the port mapping below
-      # keeps it reachable only from this machine and from kayak-net.
+      # keeps it reachable only from this machine. Containers on the same Mac
+      # (the morning brief) use http://host.docker.internal:8787.
       KAYAK_HOST: 0.0.0.0
     ports:
       # Must match [service] port in config.toml (default 8787).
       - '127.0.0.1:8787:8787'
-    networks:
-      - kayak-net
     volumes:
       # Create config.toml first: Docker makes an empty directory if it is missing.
       - ./config.toml:/app/config.toml:ro
@@ -40,8 +39,3 @@ services:
       options:
         max-size: 10m
         max-file: '3'
-
-networks:
-  # Created here (start kayak first); the morning brief joins it as external.
-  kayak-net:
-    name: kayak-net

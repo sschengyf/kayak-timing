@@ -1,6 +1,6 @@
 # kayak 接口
 
-服务默认监听 `8787` 端口（`config.toml` 的 `[service] port`）。Docker 里同一网络 `kayak-net` 的容器用 `http://kayak:8787` 访问；本机调试用 `http://127.0.0.1:8787`。
+服务默认监听 `8787` 端口（`config.toml` 的 `[service] port`）。端口只绑定本机的 `127.0.0.1`：本机调试用 `http://127.0.0.1:8787`，同一台 Mac 上 Docker 里的容器（比如早报）用 `http://host.docker.internal:8787`。
 
 代码里的 zod schema（`src/api/schemas.ts`）是唯一来源；这份文档里标了 schema 名的 JSON 示例都由测试（`src/api/docs.test.ts`）用对应的 schema 校验过。
 
@@ -62,7 +62,7 @@
 
 `error` 是英文短句（已脱敏），给日志和排查用；早报展示时用自己的中文提示。`updatedAt` 是上次成功的时间，从来没成功过时是 `null`；地点的时区还不知道（刚加、坐标还没查过）时 `timezone` 是 `null`。
 
-顶层的 `restDaysOnly` 是当前是否只看休息日；`holidays` 是 `unavailable` 时公假取不到，只按周末和 `extra_rest_days` 判断。
+顶层的 `days` 是这次返回了几天（请求的 `days`，不写时是 `forecast_days`），调用方可以用它写“未来 N 天没有合适的时段”；`restDaysOnly` 是当前是否只看休息日；`holidays` 是 `unavailable` 时公假取不到，只按周末和 `extra_rest_days` 判断。
 
 每个时段：
 
@@ -90,6 +90,7 @@
 ```json
 {
   "generatedAt": "2026-12-04T19:00:00Z",
+  "days": 3,
   "restDaysOnly": true,
   "holidays": "ok",
   "locations": [

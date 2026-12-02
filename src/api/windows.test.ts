@@ -20,6 +20,7 @@ describe('GET /v1/windows', () => {
     expect(status).toBe(200);
     expect(body).toMatchObject({
       generatedAt: '2026-12-03T19:00:00Z',
+      days: 3,
       restDaysOnly: true,
       holidays: 'ok',
       locations: [
@@ -66,7 +67,9 @@ describe('GET /v1/windows', () => {
     const { call, watcher } = await apiSetup();
     await watcher.start();
     expect(ids((await call('GET', '/v1/windows?days=1')).body)).toEqual([]);
-    expect(ids((await call('GET', '/v1/windows?days=2')).body)).toEqual([SATURDAY]);
+    const two = (await call('GET', '/v1/windows?days=2')).body;
+    expect(two.days).toBe(2);
+    expect(ids(two)).toEqual([SATURDAY]);
     expect(ids((await call('GET', '/v1/windows?days=3')).body)).toEqual([SATURDAY, SUNDAY]);
   });
 

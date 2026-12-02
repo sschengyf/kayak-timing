@@ -68,6 +68,7 @@ export const getWindows: Handler = (request, deps) => {
   };
   const body: WindowsResponse = {
     generatedAt: utcIso(now.getTime()),
+    days: options.days,
     restDaysOnly: deps.store.settings().restDaysOnly,
     holidays: snapshot.holidays,
     locations: locations

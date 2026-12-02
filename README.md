@@ -68,5 +68,5 @@ docker compose stop
 ```
 
 - 端口只绑定在本机的 `127.0.0.1:8787`。改了 `config.toml` 的端口，要同时改 `compose.yaml` 里 `ports` 和 healthcheck 的端口。
-- `compose.yaml` 会创建 Docker 网络 `kayak-net`。早报的容器加入这个网络后用 `http://kayak:8787` 访问，所以**要先启动 kayak**，再启动早报。
+- 同一台 Mac 上 Docker 里的容器（比如早报）用 `http://host.docker.internal:8787` 访问，和早报连 Ollama 的方法一样；kayak 和早报谁先启动都可以。
 - healthcheck 调 `/health`：超过 `max_stale_hours` 没有任何地点刷新成功时显示 unhealthy（不会自动重启，只是方便发现问题）。

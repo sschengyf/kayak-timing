@@ -69,6 +69,8 @@ const LocationWindowsSchema = z.strictObject({
 
 export const WindowsResponseSchema = z.strictObject({
   generatedAt: IsoTimeSchema,
+  /** Calendar days covered: the `days` asked for, or forecast_days. */
+  days: z.int().positive(),
   restDaysOnly: z.boolean(),
   holidays: z.enum(['ok', 'unavailable']),
   locations: z.array(LocationWindowsSchema),
