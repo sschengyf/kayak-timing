@@ -30,6 +30,22 @@ export interface WatcherOptions {
   every: (tick: () => void, ms: number) => () => void;
 }
 
+/** Rejects the jobs `stop` dropped before they ran. */
+export class WatcherStoppedError extends Error {
+  override name = 'WatcherStoppedError';
+  constructor() {
+    super('the watcher has stopped');
+  }
+}
+
+/** What a job given to `run` may do within the same step of the queue. */
+export interface JobTools {
+  /** Recalculates from the data in memory, as `recompute` does. */
+  recompute(): Promise<void>;
+  /** Drops what is known about a location (its data and snapshot entry) and saves the snapshot. */
+  forget(id: string): Promise<void>;
+}
+
 export interface Watcher {
   /** Queues a full refresh and starts checking the clock every minute. */
   start(): Promise<void>;
@@ -39,6 +55,12 @@ export interface Watcher {
   refresh(ids: readonly string[]): Promise<void>;
   /** Recalculates from the data in memory, without fetching, e.g. after a settings change. */
   recompute(): Promise<void>;
+  /**
+   * Runs a job in the same queue, e.g. a change to the locations, so it never
+   * interleaves with a refresh; a recalculation it asks for happens in the same
+   * step. Rejects with WatcherStoppedError if the watcher stops before it runs.
+   */
+  run<T>(job: (tools: JobTools) => Promise<T>): Promise<T>;
   snapshot(): Snapshot;
   /** Stops checking, drops queued work and waits up to `timeoutMs` for the running job. */
   stop(timeoutMs: number): Promise<'done' | 'timeout'>;
@@ -90,6 +112,11 @@ export function createWatcher(options: WatcherOptions): Watcher {
     activeLocations(options.clock()).map((location) => location.id),
   );
 
+  // Data kept for recalculation, only for locations still active.
+  function dropInputsExcept(activeIds: readonly string[]): void {
+    for (const id of inputs.keys()) if (!activeIds.includes(id)) inputs.delete(id);
+  }
+
   const evaluateOptions = (now: Date) => ({
     holidays,
     settings: options.settings(),
@@ -101,6 +128,8 @@ export function createWatcher(options: WatcherOptions): Watcher {
     const now = options.clock();
     const active = activeLocations(now);
     const targets = ids === undefined ? active : active.filter((item) => ids.includes(item.id));
+    // E.g. a location deleted or paused between queueing and running.
+    if (kind !== 'round' && targets.length === 0) return;
     if (kind === 'round') {
       lastRoundAt = now.getTime();
       retryAt.clear();
@@ -135,7 +164,7 @@ export function createWatcher(options: WatcherOptions): Watcher {
       return { id, timezone, windows: ok(result.windows) };
     });
     const activeIds = active.map((item) => item.id);
-    for (const id of inputs.keys()) if (!activeIds.includes(id)) inputs.delete(id);
+    dropInputsExcept(activeIds);
     snapshot = applyOutcomes(snapshot, outcomes, activeIds, holidayState, now);
     const willRetry = kind !== 'retry';
     for (const entry of snapshot.locations) {
@@ -150,6 +179,8 @@ export function createWatcher(options: WatcherOptions): Watcher {
   async function runRecompute(): Promise<void> {
     const now = options.clock();
     const active = activeLocations(now);
+    const activeIds = active.map((item) => item.id);
+    dropInputsExcept(activeIds);
     snapshot = {
       ...snapshot,
       locations: active.flatMap((location) => {
@@ -162,6 +193,15 @@ export function createWatcher(options: WatcherOptions): Watcher {
     };
     await options.saveSnapshot(snapshot);
   }
+
+  async function forget(id: string): Promise<void> {
+    inputs.delete(id);
+    retryAt.delete(id);
+    snapshot = { ...snapshot, locations: snapshot.locations.filter((entry) => entry.id !== id) };
+    await options.saveSnapshot(snapshot);
+  }
+
+  const tools: JobTools = { recompute: runRecompute, forget };
 
   function queueRound(): Promise<void> {
     roundQueued = true;
@@ -197,6 +237,18 @@ export function createWatcher(options: WatcherOptions): Watcher {
     tick,
     refresh: (ids) => enqueue(() => runRefresh('single', ids)),
     recompute: () => enqueue(runRecompute),
+    run<T>(job: (jobTools: JobTools) => Promise<T>) {
+      return new Promise<T>((resolve, reject) => {
+        void enqueue(async () => {
+          try {
+            resolve(await job(tools));
+          } catch (error) {
+            reject(error as Error);
+          }
+          // Settles nothing if the job ran; otherwise the watcher had stopped.
+        }).then(() => reject(new WatcherStoppedError()));
+      });
+    },
     snapshot: () => snapshot,
     async stop(timeoutMs) {
       stopped = true;

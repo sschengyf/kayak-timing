@@ -6,7 +6,7 @@ import type { Location } from '#/locations/index.js';
 import type { Settings } from '#/settings/index.js';
 import type { Gathered, LocationData } from './gather.js';
 import { EMPTY_SNAPSHOT, type Snapshot } from './snapshot.js';
-import { createWatcher, type WatcherOptions } from './watcher.js';
+import { createWatcher, type WatcherOptions, WatcherStoppedError } from './watcher.js';
 
 const MINUTE = 60_000;
 // Friday 4 December 2026, 08:00 in Auckland.
@@ -367,5 +367,68 @@ describe('createWatcher', () => {
     void watcher.start();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(await watcher.stop(20)).toBe('timeout');
+  });
+
+  it('runs other jobs in the same queue, after the refresh in progress', async () => {
+    let release = () => undefined as void;
+    const order: string[] = [];
+    const { watcher } = setup({
+      gather: async (picked) => {
+        order.push('gather');
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { locations: picked.map((loc) => goodData(loc)), holidays: ok([]) };
+      },
+    });
+    const started = watcher.start();
+    const job = watcher.run(async () => {
+      order.push('job');
+      return 42;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual(['gather']);
+    release();
+    expect(await job).toBe(42);
+    await started;
+    expect(order).toEqual(['gather', 'job']);
+  });
+
+  it('passes a failing job error to its caller and keeps going', async () => {
+    const { watcher } = setup();
+    await expect(
+      watcher.run(async () => {
+        throw new Error('disk full');
+      }),
+    ).rejects.toThrow('disk full');
+    expect(await watcher.run(async () => 'next')).toBe('next');
+  });
+
+  it('rejects jobs dropped by stop', async () => {
+    const { watcher } = setup({ gather: () => new Promise<Gathered>(() => undefined) });
+    void watcher.start();
+    const job = watcher.run(async () => 'never');
+    await watcher.stop(10);
+    await expect(job).rejects.toBeInstanceOf(WatcherStoppedError);
+  });
+
+  it('skips a single refresh of a location no longer in the list', async () => {
+    const { watcher, calls, saved } = setup();
+    await watcher.refresh(['gone']);
+    expect(calls).toEqual([]);
+    expect(saved).toEqual([]);
+  });
+
+  it('lets a job recalculate and forget a location within its own step', async () => {
+    const { watcher, saved, setSettings } = setup();
+    await watcher.start();
+    await watcher.run(async (tools) => {
+      setSettings({ restDaysOnly: false });
+      await tools.recompute();
+      await tools.forget('devonport');
+    });
+    expect(windowIds(watcher.snapshot(), 'browns-bay')).toHaveLength(2);
+    expect(watcher.snapshot().locations.map((entry) => entry.id)).toEqual(['browns-bay']);
+    expect(saved.at(-1)).toEqual(watcher.snapshot());
   });
 });

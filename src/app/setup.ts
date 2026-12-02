@@ -1,3 +1,4 @@
+import { createStore, type Store } from '#/api/index.js';
 import {
   ensureDataDir,
   loadSecrets,
@@ -5,8 +6,8 @@ import {
   type Result,
   type Secrets,
 } from '#/infra/index.js';
-import { type Location, mergeLocations, readLocationsFile } from '#/locations/index.js';
-import { effectiveSettings, readSettingsFile, type Settings } from '#/settings/index.js';
+import { readLocationsFile } from '#/locations/index.js';
+import { readSettingsFile } from '#/settings/index.js';
 import { type Config, loadConfig } from './config.js';
 import { type Paths, resolvePaths } from './paths.js';
 
@@ -24,8 +25,8 @@ export interface Setup {
   paths: Paths;
   config: Config;
   secrets: Secrets;
-  settings: Settings;
-  locations: Location[];
+  /** The locations and settings in effect: config.toml with the runtime changes in data/. */
+  store: Store;
 }
 
 /** Everything the service and the dry-run commands read before they do anything. */
@@ -46,17 +47,16 @@ export async function loadSetup(
   registerSecrets([secrets.niwaApiKey, secrets.apiToken]);
   unwrap(await ensureDataDir(paths.dataDir));
 
-  const settings = effectiveSettings(
-    config.restDays,
-    config.availability,
-    unwrap(await readSettingsFile(paths.dataDir)),
+  const store = unwrap(
+    createStore({
+      dataDir: paths.dataDir,
+      configLocations: config.locations,
+      defaults: config.defaults,
+      restDays: config.restDays,
+      availability: config.availability,
+      settingsFile: unwrap(await readSettingsFile(paths.dataDir)),
+      locationsFile: unwrap(await readLocationsFile(paths.dataDir)),
+    }),
   );
-  const locations = unwrap(
-    mergeLocations(
-      config.locations,
-      unwrap(await readLocationsFile(paths.dataDir)),
-      config.defaults,
-    ),
-  );
-  return { paths, config, secrets, settings, locations };
+  return { paths, config, secrets, store };
 }

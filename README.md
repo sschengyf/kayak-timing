@@ -2,7 +2,7 @@
 
 盯着预设的几个地点，按潮汐和天气算出接下来几天适合划皮划艇的时段，通过 HTTP 接口提供给早报助手（`my-morning-brief`）等调用方。设计和进度见 [PLAN.md](PLAN.md)。
 
-> 现在是阶段 5a：`pnpm start` 常驻运行，每 `refresh_minutes` 分钟刷新一次所有地点，把结果写进 `data/snapshot.json`；还没有 HTTP 接口。
+> 现在是阶段 5b：`pnpm start` 常驻运行，每 `refresh_minutes` 分钟刷新一次所有地点，通过 HTTP 接口提供结果，也可以在运行时增删、暂停地点和切换设置。接口说明见 [docs/api.md](docs/api.md)。
 
 ## 第一次运行前
 
@@ -35,7 +35,7 @@
 corepack enable
 pnpm install --frozen-lockfile
 pnpm test && pnpm lint && pnpm typecheck
-pnpm start          # 常驻运行：打印地点摘要，立即刷新一次，之后定时刷新，每个地点每轮一行日志；Ctrl-C 退出
+pnpm start          # 常驻运行：打印地点摘要，监听 127.0.0.1:8787，立即刷新一次，之后定时刷新；Ctrl-C 退出
 pnpm fetch:dry      # 用真实接口取潮汐、天气和公假，按地点时间打印出来
 pnpm fetch:dry browns-bay   # 只看一个地点
 pnpm windows:dry    # 用真实数据算好时段，按提醒的模板打印，并列出其他高潮被排除的原因
@@ -43,7 +43,16 @@ pnpm windows:dry    # 用真实数据算好时段，按提醒的模板打印，�
 
 `fetch:dry` 每次都重新取天气，潮汐每个地点每天只取一次（缓存在 `data/tides/`）。用它把潮时、潮高和 LINZ 官方潮汐表对一遍：潮高是相对最低天文潮面（LAT）的高度。
 
-配置文件和数据目录默认是当前目录下的 `config.toml` 和 `data/`，可以用环境变量 `KAYAK_CONFIG`、`KAYAK_DATA_DIR` 换位置。
+配置文件和数据目录默认是当前目录下的 `config.toml` 和 `data/`，可以用环境变量 `KAYAK_CONFIG`、`KAYAK_DATA_DIR` 换位置。服务默认只监听 `127.0.0.1`（同一 Wi-Fi 下的其他设备访问不到），环境变量 `KAYAK_HOST` 可以改；端口是 `config.toml` 的 `[service] port`。
+
+## 接口
+
+全部接口、参数和错误见 [docs/api.md](docs/api.md)，那里也有 curl 的例子。除了 `/health` 都要带 `Authorization: Bearer <KAYAK_API_TOKEN>`。最常用的：
+
+```sh
+set -a; . ./.env; set +a     # 把 token 读进当前 shell，不打印出来
+curl -s -H "Authorization: Bearer $KAYAK_API_TOKEN" 'http://127.0.0.1:8787/v1/windows?include=text'
+```
 
 同一个数据目录同时只能有一个服务在跑（`data/app.lock`）：容器在跑时本机再 `pnpm start` 会报 `another kayak instance is using this data directory` 并退出。dry 命令不拿锁，随时可以跑。如果确认没有服务在跑却还是报这个错（比如容器被强杀后改在本机启动），删掉 `data/app.lock` 即可。
 
@@ -53,6 +62,11 @@ pnpm windows:dry    # 用真实数据算好时段，按提醒的模板打印，�
 
 ```sh
 docker compose up -d --build
+docker compose ps               # 启动那轮刷新成功后 STATUS 显示 healthy
 docker compose logs -f kayak    # Ctrl-C 只退出查看，服务继续运行
 docker compose stop
 ```
+
+- 端口只绑定在本机的 `127.0.0.1:8787`。改了 `config.toml` 的端口，要同时改 `compose.yaml` 里 `ports` 和 healthcheck 的端口。
+- `compose.yaml` 会创建 Docker 网络 `kayak-net`。早报的容器加入这个网络后用 `http://kayak:8787` 访问，所以**要先启动 kayak**，再启动早报。
+- healthcheck 调 `/health`：超过 `max_stale_hours` 没有任何地点刷新成功时显示 unhealthy（不会自动重启，只是方便发现问题）。

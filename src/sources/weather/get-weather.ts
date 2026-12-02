@@ -27,14 +27,19 @@ export interface WeatherDeps {
 
 type WeatherLocation = Pick<Location, 'id' | 'latitude' | 'longitude'>;
 
-const cachePath = (dataDir: string, id: string) => join(dataDir, 'weather', `${id}.json`);
+export const weatherCachePath = (dataDir: string, id: string) =>
+  join(dataDir, 'weather', `${id}.json`);
 
 /** The cached forecast, if it was fetched for the location's current coordinates. */
 export async function readWeatherCache(
   deps: Pick<WeatherDeps, 'dataDir' | 'log'>,
   location: WeatherLocation,
 ): Promise<Weather | undefined> {
-  const cached = await readCacheFile(cachePath(deps.dataDir, location.id), WeatherSchema, deps.log);
+  const cached = await readCacheFile(
+    weatherCachePath(deps.dataDir, location.id),
+    WeatherSchema,
+    deps.log,
+  );
   if (cached === undefined || !sameCoordinates(cached, location)) return undefined;
   const { version, ...weather } = cached;
   return weather;
@@ -67,6 +72,10 @@ export async function getWeather(
     days,
     ...fetched.data,
   };
-  await writeCacheFile(cachePath(deps.dataDir, location.id), { version: 1, ...weather }, deps.log);
+  await writeCacheFile(
+    weatherCachePath(deps.dataDir, location.id),
+    { version: 1, ...weather },
+    deps.log,
+  );
   return ok(weather);
 }

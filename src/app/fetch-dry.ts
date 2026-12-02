@@ -57,7 +57,7 @@ export async function fetchDry(
   // Fresh weather every time: this is for checking the sources, not the cache.
   const gathered = await gather(
     gatherContext(setup, fetchFn),
-    pickLocations(setup.locations, ids),
+    pickLocations(setup.store.locations(), ids),
     {
       now,
       refreshMinutes: 0,
@@ -67,7 +67,7 @@ export async function fetchDry(
   for (const data of gathered.locations) printLocation(data, forecastDays, now, print);
 
   const { holidays } = gathered;
-  const region = setup.settings.holidayRegion;
+  const region = setup.store.settings().holidayRegion;
   if (!holidays.ok) {
     print(`\nholidays: failed: ${holidays.reason}`);
     return;

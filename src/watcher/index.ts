@@ -6,5 +6,5 @@ export { readSnapshot, writeSnapshot } from './snapshot.js';
 export type { Snapshot, SnapshotEntry } from './snapshot.js';
 export { locationStatus } from './status.js';
 export type { LocationStatus } from './status.js';
-export { createWatcher } from './watcher.js';
+export { createWatcher, WatcherStoppedError } from './watcher.js';
 export type { Watcher } from './watcher.js';

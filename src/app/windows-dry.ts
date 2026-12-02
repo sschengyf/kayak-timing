@@ -27,7 +27,7 @@ function printLocation(
   const zone = inputs.data.timezone;
   const result = evaluate(location, inputs.data, {
     holidays,
-    settings: setup.settings,
+    settings: setup.store.settings(),
     now,
     forecastDays: setup.config.service.forecastDays,
   });
@@ -62,7 +62,7 @@ export async function windowsDry(
   // Paused and expired locations are not calculated, so not fetched either.
   const timezones = await readTimezones({ dataDir: setup.paths.dataDir, log: logger });
   const { homeTimezone } = setup.config.user;
-  const picked = pickLocations(setup.locations, ids).map((location) => {
+  const picked = pickLocations(setup.store.locations(), ids).map((location) => {
     const timezone = resolveTimezone(location, timezones)?.timezone;
     return { location, state: locationState({ ...location, timezone }, now, homeTimezone) };
   });
@@ -75,7 +75,7 @@ export async function windowsDry(
     refreshMinutes: setup.config.service.refreshMinutes,
   });
   const { holidays } = gathered;
-  const restDays = setup.settings.restDaysOnly ? 'on' : 'off';
+  const restDays = setup.store.settings().restDaysOnly ? 'on' : 'off';
   print(
     `rest days only: ${restDays}; holidays: ${holidays.ok ? 'ok' : `unavailable (${holidays.reason})`}`,
   );

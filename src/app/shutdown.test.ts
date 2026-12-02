@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { recordingLogger } from '../../test/helpers.js';
 import { createShutdown } from './shutdown.js';
 
-function setup(stop: () => Promise<'done' | 'timeout'>) {
+function setup(stop: (ms: number) => Promise<'done' | 'timeout'>) {
   const events: string[] = [];
   const log = recordingLogger();
   const shutdown = createShutdown({
-    stop,
+    closeServer: () => {
+      events.push('close server');
+    },
+    stop: async (ms) => {
+      events.push('stop watcher');
+      return stop(ms);
+    },
     lock: {
       release: async () => {
         events.push('release');
@@ -25,16 +31,16 @@ function setup(stop: () => Promise<'done' | 'timeout'>) {
 }
 
 describe('createShutdown', () => {
-  it('waits for the watcher, releases the lock and exits 0', async () => {
+  it('stops accepting requests, waits for the watcher, releases the lock and exits 0', async () => {
     const { shutdown, events } = setup(async () => 'done');
     await shutdown('SIGTERM');
-    expect(events).toEqual(['release', 'exit 0']);
+    expect(events).toEqual(['close server', 'stop watcher', 'release', 'exit 0']);
   });
 
   it('says so when the refresh did not finish in time, and still exits 0', async () => {
     const { shutdown, events, log } = setup(async () => 'timeout');
     await shutdown('SIGTERM');
-    expect(events).toEqual(['release', 'exit 0']);
+    expect(events).toEqual(['close server', 'stop watcher', 'release', 'exit 0']);
     expect(log.lines).toContain('warn Refresh still running after 10 s; exiting anyway');
   });
 
@@ -48,7 +54,7 @@ describe('createShutdown', () => {
     );
     const first = shutdown('SIGINT');
     await shutdown('SIGINT');
-    expect(events).toEqual(['releaseSync', 'exit 1']);
+    expect(events).toEqual(['close server', 'stop watcher', 'releaseSync', 'exit 1']);
     finish('done');
     await first;
   });

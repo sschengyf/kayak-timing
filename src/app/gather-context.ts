@@ -12,6 +12,6 @@ export function gatherContext(setup: Setup, fetchFn: Fetch): GatherContext {
     niwaApiKey: setup.secrets.niwaApiKey,
     homeTimezone: setup.config.user.homeTimezone,
     forecastDays: setup.config.service.forecastDays,
-    holidayRegion: setup.settings.holidayRegion,
+    holidayRegion: setup.store.settings().holidayRegion,
   };
 }

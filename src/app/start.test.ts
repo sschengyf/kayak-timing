@@ -1,4 +1,5 @@
-import { copyFile, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeFetch, jsonResponse, makeTempDir, readFixture } from '../../test/helpers.js';
@@ -16,6 +17,22 @@ async function workDir() {
 }
 
 describe('start', () => {
+  it('releases the lock and fails when the port is in use, before fetching anything', async () => {
+    const { cwd, env, dataDir } = await workDir();
+    const blocker = createServer();
+    await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+    const address = blocker.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
+    const config = await readFile(join(cwd, 'config.toml'), 'utf8');
+    await writeFile(join(cwd, 'config.toml'), config.replace('port = 8787', `port = ${port}`));
+    try {
+      await expect(start(env, cwd)).rejects.toThrow(`port ${port} is already in use`);
+      expect(await readdir(dataDir)).toEqual([]);
+    } finally {
+      blocker.close();
+    }
+  });
+
   it('refuses to start while another instance holds the data directory', async () => {
     const { cwd, env, dataDir } = await workDir();
     await mkdir(dataDir);

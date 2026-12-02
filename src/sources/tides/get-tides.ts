@@ -40,7 +40,7 @@ export interface TideDeps {
 
 export type TideLocation = Pick<Location, 'id' | 'latitude' | 'longitude' | 'tideSource'>;
 
-const cachePath = (dataDir: string, id: string) => join(dataDir, 'tides', `${id}.json`);
+export const tideCachePath = (dataDir: string, id: string) => join(dataDir, 'tides', `${id}.json`);
 
 /**
  * The highs and lows from the start of today for the next week, with "today"
@@ -60,7 +60,7 @@ export async function getTides(
 
   const today = DateTime.fromJSDate(options.now, { zone: source.dayZone }).startOf('day');
   const fetchedOn = today.toISODate() ?? '';
-  const path = cachePath(deps.dataDir, location.id);
+  const path = tideCachePath(deps.dataDir, location.id);
   const cached = await readCacheFile(path, TideCacheSchema, deps.log);
   // Anything that changes the answer makes the cache useless.
   const usable =

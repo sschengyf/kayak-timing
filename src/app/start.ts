@@ -1,10 +1,12 @@
 import { hostname } from 'node:os';
 import { join } from 'node:path';
+import { createApiServer } from '#/api/index.js';
 import { acquireLock, isProcessAlive, logger } from '#/infra/index.js';
 import { locationState } from '#/locations/index.js';
+import { forgetLocation } from '#/sources/index.js';
 import { createWatcher, gather, readSnapshot, writeSnapshot } from '#/watcher/index.js';
 import { gatherContext } from './gather-context.js';
-import { loadSetup, unwrap } from './setup.js';
+import { loadSetup, StartupError, unwrap } from './setup.js';
 import { createShutdown } from './shutdown.js';
 import { describeLocation, describeSettings } from './summary.js';
 
@@ -16,7 +18,7 @@ export async function start(
   cwd: string,
 ): Promise<void> {
   const setup = await loadSetup(env, cwd);
-  const { paths, config, settings, locations } = setup;
+  const { paths, config, store } = setup;
   const lock = unwrap(
     await acquireLock(join(paths.dataDir, 'app.lock'), {
       pid: process.pid,
@@ -30,9 +32,9 @@ export async function start(
 
   const now = new Date();
   logger.info(`Config loaded from ${paths.config}; data in ${paths.dataDir}`);
-  logger.info(`Settings: ${describeSettings(settings)}`);
-  logger.info(`${locations.length} location(s):`);
-  for (const location of locations) {
+  logger.info(`Settings: ${describeSettings(store.settings())}`);
+  logger.info(`${store.locations().length} location(s):`);
+  for (const location of store.locations()) {
     const state = locationState(location, now, config.user.homeTimezone);
     logger.info(`  ${describeLocation(location, state)}`);
   }
@@ -42,8 +44,8 @@ export async function start(
     initial,
     gather: (picked, options) => gather(context, picked, options),
     saveSnapshot: (snapshot) => writeSnapshot(paths.dataDir, snapshot, logger),
-    locations: () => locations,
-    settings: () => settings,
+    locations: () => store.locations(),
+    settings: () => store.settings(),
     homeTimezone: config.user.homeTimezone,
     forecastDays: config.service.forecastDays,
     refreshMinutes: config.service.refreshMinutes,
@@ -55,7 +57,26 @@ export async function start(
     },
   });
 
+  const server = createApiServer({
+    store,
+    watcher,
+    forgetLocation: (id) => forgetLocation({ dataDir: paths.dataDir, log: logger }, id),
+    homeTimezone: config.user.homeTimezone,
+    forecastDays: config.service.forecastDays,
+    maxStaleHours: config.service.maxStaleHours,
+    clock: () => new Date(),
+    log: logger,
+    token: setup.secrets.apiToken,
+  });
+  const host = env.KAYAK_HOST || '127.0.0.1';
+  const listening = await server.listen(config.service.port, host);
+  if (!listening.ok) {
+    await lock.release();
+    throw new StartupError(listening.reason);
+  }
+
   const shutdown = createShutdown({
+    closeServer: () => server.close(),
     stop: (ms) => watcher.stop(ms),
     lock,
     log: logger,
@@ -67,6 +88,6 @@ export async function start(
 
   void watcher.start();
   logger.info(
-    `kayak started (stage 5a: refreshing every ${config.service.refreshMinutes} minutes; no API yet)`,
+    `kayak listening on http://${host}:${listening.data.port}; refreshing every ${config.service.refreshMinutes} minutes`,
   );
 }
