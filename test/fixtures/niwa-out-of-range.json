@@ -1,0 +1,1 @@
+{"detail":[{"type":"value_error","loc":["long"],"msg":"Value error, Longitude must be between 160 and 180, or between -180 and -175","input":"151.21"}]}

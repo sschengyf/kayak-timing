@@ -1,23 +1,43 @@
 {
   "name": "kayak-timing",
-  "version": "1.0.0",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.9.1",
+  "description": "Watches preset spots and works out good kayaking windows from tides and weather, served over HTTP to the morning brief and other callers",
   "repository": "git@github.com:sschengyf/kayak-timing.git",
   "author": "Ivan Cheng <sschengyf@gmail.com>",
   "license": "UNLICENSED",
-  "private": true,
-  "devDependencies": {
-    "@types/node": "^18.7.14",
-    "prettier": "^2.7.1",
-    "ts-node": "^10.9.1",
-    "typescript": "^4.8.2"
+  "type": "module",
+  "imports": {
+    "#/*": "./src/*"
   },
-  "dependencies": {
-    "axios": "^0.27.2",
-    "dotenv": "^16.0.2",
-    "rxjs": "^7.5.6",
-    "sunrise-sunset-js": "^2.2.1"
+  "engines": {
+    "node": "24.21.0"
   },
   "scripts": {
-    "format": "prettier '**/*.ts' --write"
+    "start": "node --env-file-if-exists=.env --import tsx src/index.ts",
+    "fetch:dry": "node --env-file-if-exists=.env --import tsx src/fetch-dry.ts",
+    "windows:dry": "node --env-file-if-exists=.env --import tsx src/windows-dry.ts",
+    "test": "TZ=UTC vitest run && TZ=Pacific/Auckland vitest run",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "luxon": "3.7.2",
+    "smol-toml": "1.9.1",
+    "tsx": "4.23.15",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/luxon": "3.7.6",
+    "@types/node": "24.19.4",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
   }
 }
